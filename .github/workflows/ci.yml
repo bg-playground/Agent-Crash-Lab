@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  stdlib:
+    name: Zero-dependency stdlib tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projects/agent-crash-lab-m1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run stdlib-only tests
+        run: python3 -m unittest -v test_m1b_state_machine.py test_m2_evidence.py test_m2_report.py test_reliability_stats.py test_calibration.py test_typed_answers.py test_run_mode.py test_campaign_evidence.py test_campaign_report.py
+      - name: Generate canonical M2 report
+        run: python3 m2_report.py
+      - name: Generate generic campaign report
+        run: python3 campaign_report.py --markdown
+
+  full:
+    name: Full test suite
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projects/agent-crash-lab-m1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt
+      - name: Run full unittest suite
+        run: python3 -m unittest -v

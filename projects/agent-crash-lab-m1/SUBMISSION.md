@@ -17,14 +17,19 @@ This is intentionally a characterization, not a claim that the model fails 10% o
 1. Read `README.md` for the architecture and M0 → M1C experiment story.
 2. Inspect `M1C_FROZEN_SPEC.md` to see the protocol frozen before the 20-valid-trial execution.
 3. Inspect `evidence/m1c_characterization.json` for the sanitized canonical result and explicit retention gaps.
-4. Run `python m2_report.py`, then open `evidence/m1c_report.html` for the standalone reviewer-facing evidence report.
+4. Run `python3 m2_report.py`, then open `evidence/m1c_report.html` for the standalone reviewer-facing evidence report.
 5. Run the offline test gate:
 
-```powershell
-python -m unittest -v test_m1b_state_machine.py test_m1b_campaign.py test_m1c_reliability.py test_m2_evidence.py test_m2_report.py
+```bash
+python3 -m unittest -v test_m1b_state_machine.py test_m1b_campaign.py test_m1c_reliability.py test_m2_evidence.py test_m2_report.py
 ```
 
-Expected current result: 41 tests, all passing.
+Expected current result: 42 tests, all passing. The M1B/M1C runner tests in that command need `requirements.txt`. The canonical M2 evidence/report tests themselves are stdlib-only:
+
+```bash
+python3 -m unittest -v test_m2_evidence.py test_m2_report.py
+python3 m2_report.py
+```
 
 ## What Solari contributes
 

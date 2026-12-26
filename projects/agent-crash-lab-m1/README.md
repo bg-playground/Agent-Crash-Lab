@@ -64,10 +64,11 @@ m2_report.py
 
 Generate and open the standalone report from `projects/agent-crash-lab-m1`:
 
-```powershell
-python m2_report.py
-Start-Process .\evidence\m1c_report.html
+```bash
+python3 m2_report.py
 ```
+
+Open `evidence/m1c_report.html` after the command finishes.
 
 The generated HTML has no JavaScript, external assets, network dependency, Solari call, OpenAI call, or browser-use call. It is rendered from the sanitized evidence artifact and passed through the evidence secret/capability sanitizer before being written.
 
@@ -106,18 +107,43 @@ M1C froze the exact `review_rollback` environment and the same autonomous agent/
 
 The scientific result is not that `review_rollback` always breaks the agent. It is that the same deterministic environment condition produced materially different autonomous outcomes, and Crash Lab can characterize that reliability rather than hiding it behind a single successful demo.
 
-## Run the validation gates
+## Generic campaign evidence
 
-Create/activate a Python 3.11+ environment and install `requirements.txt` for the live agent dependencies. The M2 evidence/report path itself is offline once the canonical artifact exists.
+Canonical M1C/M2 artifacts stay frozen. For any other owner-supplied campaign, use the stdlib-only generic schema `crashlab-campaign-evidence-v1`:
 
-From `projects/agent-crash-lab-m1`:
+- `campaign_evidence.py` validates oracle discipline, frozen commit/model pins, frozen perturbation spec, per-trial PASS/FAIL/`unavailable` records, retention status, and separate infrastructure-invalid attempts.
+- `campaign_report.py` writes a self-contained HTML report and optional Markdown summary with finite-sample framing, failure-class breakdown, infra-vs-agent separation, and retention caveats.
+- Example fixture: `evidence/generic_campaign.example.json`.
 
-```powershell
-python -m unittest -v test_m1b_state_machine.py test_m1b_campaign.py test_m1c_reliability.py test_m2_evidence.py test_m2_report.py test_reliability_stats.py test_model_version_log.py test_calibration.py test_typed_answers.py test_run_mode.py test_m1b_live_model_log.py
-python m2_report.py
+```bash
+python3 campaign_evidence.py evidence/generic_campaign.example.json
+python3 campaign_report.py --evidence evidence/generic_campaign.example.json --markdown
 ```
 
-The current combined offline gate is 92 tests: 41 experiment/evidence tests plus 51 measurement-harness tests. None of them call Solari, a browser, or a model provider; the harness tests use fakes and `httpx.MockTransport`.
+Infrastructure-invalid attempts are never converted into agent failures. Trials marked `not_retained` cannot carry fabricated PASS/FAIL outcomes. Observed failure rates and two-sided Wilson 95% intervals are computed with `reliability_stats.py`.
+
+## Run the validation gates
+
+The M2 evidence/report path and the generic campaign validator/report generator are offline and stdlib-only once the artifacts exist. Live agent dependencies live in `requirements.txt`.
+
+From `projects/agent-crash-lab-m1`.
+
+Zero-dependency stdlib tests and reports:
+
+```bash
+python3 -m unittest -v test_m1b_state_machine.py test_m2_evidence.py test_m2_report.py test_reliability_stats.py test_calibration.py test_typed_answers.py test_run_mode.py test_campaign_evidence.py test_campaign_report.py
+python3 m2_report.py
+python3 campaign_report.py --markdown
+```
+
+Full suite after installing live/offline third-party dependencies:
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 -m unittest -v
+```
+
+The previous combined offline gate was 92 tests. The full suite is now 128 tests, including the relocated Wilson re-export assertion and the generic campaign evidence tests. None of them call Solari, a browser, or a model provider; the harness tests that need `httpx` or Solari client imports use fakes and `httpx.MockTransport`. The generic campaign tests stay on the stdlib-only path.
 
 Live experiments additionally require `SOLARI_API_KEY` and `OPENAI_API_KEY`. `CRASHLAB_MODEL` is optional and defaults to the model frozen by the relevant experiment. Never commit `.env` files, API keys, preview URLs, CDP/WS endpoints, raw session/sandbox identifiers, or signed replay capabilities.
 
@@ -133,7 +159,11 @@ Live experiments additionally require `SOLARI_API_KEY` and `OPENAI_API_KEY`. `CR
 - `m2_evidence.py` — sanitized evidence contract and validator.
 - `evidence/m1c_characterization.json` — canonical sanitized M1C evidence artifact.
 - `m2_report.py` — deterministic standalone HTML evidence renderer.
+- `campaign_evidence.py` — generic `crashlab-campaign-evidence-v1` validator for owner-supplied campaigns.
+- `campaign_report.py` — stdlib-only HTML/Markdown report generator for generic campaign evidence.
+- `evidence/generic_campaign.example.json` — realistic generic campaign fixture.
 - `test_m2_evidence.py`, `test_m2_report.py` — evidence integrity, sanitization, and report tests.
+- `test_campaign_evidence.py`, `test_campaign_report.py` — generic schema, retention, infra-vs-agent, and report tests.
 - `reliability_stats.py` — shared `wilson_interval()` (moved unchanged from `m1c_reliability.py`, which re-exports it).
 - `run_log.py` — append-only JSONL run-log helper.
 - `model_version_log.py` — per-call returned-model-version log with `restart` / `mark_invalid` policies and an httpx hook for OpenAI-compatible clients.

@@ -1,9 +1,10 @@
 """Shared, dependency-free reliability statistics.
 
 `wilson_interval` was moved here unchanged from `m1c_reliability.py` so offline
-harness modules (calibration, client harnesses) can use it without importing
-the live Solari/browser-use runner. `m1c_reliability` re-exports both names, so
-existing callers keep working.
+harness modules (calibration, client harnesses, generic campaign evidence) can
+use it without importing the live Solari/browser-use runner. `m1c_reliability`
+re-exports both names, so existing callers keep working. Stdlib-only tests
+should import this module directly rather than `m1c_reliability`.
 """
 
 from __future__ import annotations

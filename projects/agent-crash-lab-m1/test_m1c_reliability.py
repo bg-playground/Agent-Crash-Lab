@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 from m1b_campaign import CampaignInfrastructureError
 from m1b_live import Trial
+import m1c_reliability
+import reliability_stats
 from m1c_reliability import (
     BrowserTransportMonitor,
     CONDITION,
@@ -26,6 +28,12 @@ def trial(passed: bool, stage: str = "review", events: tuple[str, ...] = ()) -> 
         replay_available=True,
         error=None,
     )
+
+
+class SharedWilsonReexportTests(unittest.TestCase):
+    def test_m1c_reliability_re_exports_the_shared_function(self) -> None:
+        self.assertIs(m1c_reliability.wilson_interval, reliability_stats.wilson_interval)
+        self.assertEqual(m1c_reliability.WILSON_Z, reliability_stats.WILSON_Z)
 
 
 class WilsonIntervalTests(unittest.TestCase):

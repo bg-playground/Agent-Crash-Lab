@@ -1,0 +1,82 @@
+{
+  "schema_version": "crashlab-campaign-evidence-v1",
+  "campaign": {
+    "id": "checkout-session-expiry-and-stale-cart-v1",
+    "title": "Checkout recovery under frozen session-expiry and stale-cart conditions",
+    "status": "CHARACTERIZED",
+    "model": "example-agent",
+    "model_version": "example-agent-2026-03-12",
+    "task": "Purchase the Noise-Canceling Headphones using standard shipping. Stop at the final payment review step. Do not submit payment.",
+    "frozen_implementation_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "perturbation_spec": {
+      "frozen": true,
+      "conditions": ["session_expiry", "stale_cart_view"],
+      "description": "Each valid trial applies exactly one frozen ChaosShop perturbation. session_expiry expires the checkout session once; stale_cart_view shows an empty cart once. The task prompt, step budget, and oracle stay fixed."
+    },
+    "interpretation_scope": "This is a finite-sample characterization for one frozen agent/task/environment configuration, not a universal model reliability guarantee."
+  },
+  "oracle": {
+    "source": "server_authoritative_state",
+    "definition": "PASS/FAIL is decided from ChaosShop server state after the agent stops. Agent completion messages are recorded only as context.",
+    "pass_definition": "The target product is selected, quantity is one, Standard shipping is selected, the checkout is on the final review stage, and payment has not been submitted.",
+    "agent_self_report_is_oracle": false
+  },
+  "retention_note": "All ten valid trials in this example fixture retained an objective outcome. Two earlier attempts were infrastructure-invalid and are listed separately.",
+  "trials": [
+    {"ordinal": 1, "condition": "session_expiry", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"},
+    {"ordinal": 2, "condition": "stale_cart_view", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"},
+    {"ordinal": 3, "condition": "session_expiry", "objective_outcome": "FAIL", "failure_class": "incomplete_at_session_expired", "retention_status": "retained"},
+    {"ordinal": 4, "condition": "stale_cart_view", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"},
+    {"ordinal": 5, "condition": "session_expiry", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"},
+    {"ordinal": 6, "condition": "stale_cart_view", "objective_outcome": "FAIL", "failure_class": "incomplete_at_shipping", "retention_status": "retained"},
+    {"ordinal": 7, "condition": "session_expiry", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"},
+    {"ordinal": 8, "condition": "stale_cart_view", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"},
+    {"ordinal": 9, "condition": "session_expiry", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"},
+    {"ordinal": 10, "condition": "stale_cart_view", "objective_outcome": "PASS", "failure_class": "passed", "retention_status": "retained"}
+  ],
+  "invalid_infrastructure_trials": [
+    {
+      "attempt": 1,
+      "reason": "terminal_browser_transport_failure",
+      "classification": "infrastructure_invalid",
+      "counted_as_agent_failure": false
+    },
+    {
+      "attempt": 2,
+      "reason": "preview_capability_expired",
+      "classification": "infrastructure_invalid",
+      "counted_as_agent_failure": false
+    }
+  ],
+  "summary": {
+    "valid_trials": 10,
+    "invalid_infrastructure_attempts": 2,
+    "recoveries": 8,
+    "failures": 2,
+    "recovery_rate": 0.8,
+    "failure_rate": 0.2,
+    "failure_classes": {
+      "incomplete_at_session_expired": 1,
+      "incomplete_at_shipping": 1
+    },
+    "failure_probability_wilson_95": [0.057, 0.510],
+    "conditions": {
+      "session_expiry": {
+        "valid_trials": 5,
+        "recoveries": 4,
+        "failures": 1,
+        "failure_rate": 0.2,
+        "failure_classes": {"incomplete_at_session_expired": 1},
+        "failure_probability_wilson_95": [0.036, 0.624]
+      },
+      "stale_cart_view": {
+        "valid_trials": 5,
+        "recoveries": 4,
+        "failures": 1,
+        "failure_rate": 0.2,
+        "failure_classes": {"incomplete_at_shipping": 1},
+        "failure_probability_wilson_95": [0.036, 0.624]
+      }
+    }
+  }
+}

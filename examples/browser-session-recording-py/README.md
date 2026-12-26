@@ -10,7 +10,7 @@ Recording is opt-in per session (`recording=True` at create time) — there is n
 cd examples/browser-session-recording-py
 pip install -r requirements.txt
 export SOLARI_API_KEY=slr_live_...   # https://console.getsolari.com
-python main.py
+python3 main.py
 ```
 
 Source: [`main.py`](main.py)
