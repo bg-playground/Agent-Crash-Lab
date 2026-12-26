@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run stdlib-only tests
-        run: python3 -m unittest -v test_m1b_state_machine.py test_m2_evidence.py test_m2_report.py test_reliability_stats.py test_calibration.py test_typed_answers.py test_run_mode.py test_campaign_evidence.py test_campaign_report.py
+        run: python3 -m unittest -v test_m1b_state_machine.py test_m2_evidence.py test_m2_report.py test_reliability_stats.py test_calibration.py test_typed_answers.py test_run_mode.py test_campaign_evidence.py test_campaign_report.py test_sprint_report_generator.py
       - name: Generate canonical M2 report
         run: python3 m2_report.py
       - name: Generate generic campaign report
