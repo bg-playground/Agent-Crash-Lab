@@ -6,3 +6,6 @@ __pycache__/
 .venv/
 venv/
 screenshot.png
+projects/agent-crash-lab-m1/evidence/m1c_report.html
+projects/agent-crash-lab-m1/evidence/generic_campaign_report.html
+projects/agent-crash-lab-m1/evidence/generic_campaign_report.md

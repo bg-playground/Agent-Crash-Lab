@@ -10,7 +10,7 @@ If `create` hangs or returns a capacity error, the desktop pool has no warm host
 cd examples/desktop-computer-use-py
 pip install -r requirements.txt
 export SOLARI_API_KEY=slr_live_...   # https://console.getsolari.com
-python main.py
+python3 main.py
 ```
 
 Source: [`main.py`](main.py)

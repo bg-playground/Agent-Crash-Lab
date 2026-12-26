@@ -26,13 +26,19 @@ That is intentionally a finite-sample characterization of one frozen agent/task/
 
 The standalone HTML evidence report is generated deterministically from the canonical sanitized artifact:
 
-```powershell
-cd projects\agent-crash-lab-m1
-python m2_report.py
-Start-Process .\evidence\m1c_report.html
+```bash
+cd projects/agent-crash-lab-m1
+python3 m2_report.py
 ```
 
-No live Solari, OpenAI, browser-use, or network access is required to generate the M2 report from the committed evidence artifact.
+No live Solari, OpenAI, browser-use, or network access is required to generate the M2 report from the committed evidence artifact. Open `evidence/m1c_report.html` after the command finishes.
+
+Teams bringing their own campaign trials can validate a generic evidence artifact and generate a separate offline report with:
+
+```bash
+python3 campaign_evidence.py evidence/generic_campaign.example.json
+python3 campaign_report.py --markdown
+```
 
 ## What Crash Lab tests
 
@@ -85,13 +91,26 @@ The project deliberately treats evaluation methodology as part of the product:
 
 ## Validate locally
 
-From `projects/agent-crash-lab-m1`:
+From `projects/agent-crash-lab-m1`.
 
-```powershell
-python -m unittest -v test_m1b_state_machine.py test_m1b_campaign.py test_m1c_reliability.py test_m2_evidence.py test_m2_report.py test_reliability_stats.py test_model_version_log.py test_calibration.py test_typed_answers.py test_run_mode.py test_m1b_live_model_log.py
+**Zero-dependency stdlib path** — no `pip install`, Solari, browser-use, or `httpx` required:
+
+```bash
+python3 -m unittest -v test_m1b_state_machine.py test_m2_evidence.py test_m2_report.py test_reliability_stats.py test_calibration.py test_typed_answers.py test_run_mode.py test_campaign_evidence.py test_campaign_report.py
+python3 m2_report.py
+python3 campaign_report.py --markdown
 ```
 
-Current combined offline gate: **92 tests** (41 experiment/evidence tests plus 51 measurement-harness tests).
+These commands cover the state-machine, canonical M2 evidence/report, shared Wilson statistics, measurement-harness modules that do not import live clients, and the generic campaign validator/report generator.
+
+**Full offline gate** — install `requirements.txt` first, then run the complete suite, including live-runner fakes and `httpx.MockTransport` tests:
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 -m unittest -v
+```
+
+The previous combined offline gate was **92 tests**. The full suite is now **128 tests**: those original checks, the relocated Wilson re-export assertion, and the generic campaign evidence tests. The generic campaign tests also run in the zero-dependency path.
 
 Live agent experiments additionally require Python 3.11+, the dependencies in `requirements.txt`, and locally configured `SOLARI_API_KEY` and `OPENAI_API_KEY`. Never commit secrets or capability URLs.
 

@@ -8,7 +8,7 @@ Launch a cloud browser, open a page, read the title, close. The smallest complet
 cd examples/browser-quickstart-py
 pip install -r requirements.txt
 export SOLARI_API_KEY=slr_live_...   # https://console.getsolari.com
-python main.py
+python3 main.py
 ```
 
 Source: [`main.py`](main.py)
