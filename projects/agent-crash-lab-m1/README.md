@@ -1,4 +1,4 @@
-# Agent Crash Lab — adversarial reliability testing for computer-use agents
+# Agent Crash Lab: adversarial reliability testing for computer-use agents
 
 > Your AI agent passed the demo. Crash Lab finds out whether it survives reality.
 
