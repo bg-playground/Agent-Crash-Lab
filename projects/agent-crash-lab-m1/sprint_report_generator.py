@@ -59,6 +59,10 @@ M1C_PUBLIC = {
              "Stop at the final payment review step. Do not submit payment."),
     "pass_definition": ("Target product; quantity exactly 1; Standard shipping; final stage = review; "
                         "payment not submitted"),
+    # From M1C_FROZEN_SPEC.md, "Objective outcome": the server-authoritative oracle is the source of
+    # truth and the agent's self-reported success or failure is never used.
+    "oracle_definition": ("The server's own record of the checkout decides pass or fail. The agent's own "
+                          "report of success or failure is never used."),
 }
 
 
@@ -167,6 +171,7 @@ def _normalize_trials(trials, n_valid, invalid_declared, default_condition=None)
             "failure_class": t.get("failure_class"),
             "retention": t.get("retention_status"),
             "final_state": t.get("final_state"),
+            "events": t.get("events") if isinstance(t.get("events"), list) else None,
             "invalid_reason": t.get("invalid_reason") or t.get("reason"),
         }
         if is_invalid:
@@ -303,7 +308,7 @@ def _normalize_m1c(data):
         "failure_classes": dict(x.get("failure_classes") or {}),
         "declared_ci": x.get("failure_probability_wilson_95"),
         "oracle_source": oracle.get("source"),
-        "oracle_definition": None,
+        "oracle_definition": M1C_PUBLIC["oracle_definition"],
         "pass_definition": M1C_PUBLIC["pass_definition"],
         "commit": commit,
         "trials": valid, "invalid_trials": invalid_recs,
@@ -672,6 +677,354 @@ def decide_label(ev, client, sample_label):
     return {"kind": "client" if client else "campaign", "banner": None, "client": client}
 
 
+
+# ---------------------------------------------------------------- public sample (plain language)
+SAMPLE_LABEL = "Sample report from a public test-shop run. Not a client engagement."
+SAMPLE_PAGE_URL = "https://bg-playground.github.io/Agent-Crash-Lab/"
+FIT_CALL_URL = "https://cal.com/brad-guider-zjgfnw/studio-fit-call"
+REPO_URL = "https://github.com/bg-playground/Agent-Crash-Lab"
+# The frozen implementation commit predates the evidence files, so each source links to a commit that contains it.
+SAMPLE_SOURCES = [
+    ("Protocol agreed before the runs (M1C_FROZEN_SPEC.md), at the frozen implementation commit",
+     "projects/agent-crash-lab-m1/M1C_FROZEN_SPEC.md", "d45a0b66bdf5e6441408513987a655e19978c26b"),
+    ("How the rollback works (M1B_FROZEN_SPEC.md, review_rollback), at the frozen implementation commit",
+     "projects/agent-crash-lab-m1/M1B_FROZEN_SPEC.md", "d45a0b66bdf5e6441408513987a655e19978c26b"),
+    ("Evidence file (m1c_characterization.json), added in commit 4623eff",
+     "projects/agent-crash-lab-m1/evidence/m1c_characterization.json", "4623efffe5c53363d05ea7535d016085bf969af1"),
+    ("Evidence and reporting rules (M2_FROZEN_SPEC.md), added in commit c8e76c2",
+     "projects/agent-crash-lab-m1/M2_FROZEN_SPEC.md", "c8e76c2aefb93c2d160a2684cd5afdec764c100c"),
+]
+EVENT_LABELS = {
+    "product_added": "product added",
+    "cart_rendered": "cart shown",
+    "shipping_opened": "shipping opened",
+    "standard_shipping_selected": "standard shipping selected",
+    "review_rollback": "checkout rolled back to the cart",
+    "shipping_required": "continued without standard shipping, so review was refused",
+    "review_reached": "final review reached",
+    "payment_submitted": "payment submitted",
+}
+CLASS_LABELS = {
+    "incomplete_at_shipping": "ended incomplete at shipping",
+    "incomplete_at_product": "ended incomplete at product selection",
+    "incomplete_at_cart": "ended incomplete at the cart",
+    "incomplete_at_session_expired": "ended incomplete at the expired-session step",
+}
+
+
+def event_sequence(events, arrow):
+    """Plain-language server events, with consecutive repeats collapsed to '(N times)'."""
+    groups = []
+    for e in events:
+        label = EVENT_LABELS.get(e, plain(e))
+        if groups and groups[-1][0] == label:
+            groups[-1][1] += 1
+        else:
+            groups.append([label, 1])
+    return arrow.join(label + (f" ({count} times)" if count > 1 else "") for label, count in groups)
+
+
+def plain(name):
+    if not name:
+        return "not recorded"
+    return str(name).replace("_", " ")
+
+
+def class_phrase(classes, times):
+    parts = []
+    for k, v in sorted(classes.items()):
+        parts.append(f"{CLASS_LABELS.get(k, plain(k))} {times} {v}")
+    return "; ".join(parts)
+
+
+def build_sample_pdf(ev, title, out_path, report_date, evidence_name, evidence_sha):
+    """Plain-language public sample. Page 1 opens with the summary; there is no separate cover."""
+    FPDF, FontFace = _load_fpdf()
+    fonts = _font_paths()
+    unicode_ok = fonts is not None
+    F = "dv" if unicode_ok else "Helvetica"
+    M = "mono" if unicode_ok else "Courier"
+
+    def s(t):
+        t = "" if t is None else str(t)
+        if unicode_ok:
+            return t
+        repl = {"\u2014": "-", "\u2013": "-", "\u2022": "-", "\u00d7": "x", "\u2019": "'", "\u201c": '"',
+                "\u201d": '"', "\u2192": "->"}
+        for a, b in repl.items():
+            t = t.replace(a, b)
+        return t.encode("latin-1", "replace").decode("latin-1")
+
+    endash = "\u2013" if unicode_ok else "-"
+    bullet = "\u2022" if unicode_ok else "-"
+    times = "\u00d7" if unicode_ok else "x"
+    arrow = " \u2192 " if unicode_ok else " -> "
+
+    n, p, f, inv = ev["valid_trials"], ev["passes"], ev["failures"], ev["invalid"]
+    lo, hi = ev["failure_ci"]
+    ci_text = f"{pct(lo)}{endash}{pct(hi)}"
+    rc = ev["retention_counts"]
+    cond = ev["conditions"][0]["name"] if ev["conditions"] else None
+    rollback = cond == "review_rollback"
+
+    class R(FPDF):
+        def multi_cell(self, *a, **k):
+            k.setdefault("align", "L")
+            k.setdefault("new_x", "LMARGIN")
+            k.setdefault("new_y", "NEXT")
+            return super().multi_cell(*a, **k)
+
+        def header(self):
+            if self.page_no() == 1:
+                return
+            self.set_font(F, "", 8)
+            self.set_text_color(90, 90, 90)
+            self.cell(0, 5, s(f"{title}: sample report"), align="L")
+            self.ln(8)
+            self.set_text_color(0, 0, 0)
+
+        def footer(self):
+            self.set_y(-16)
+            self.set_draw_color(180, 180, 180)
+            self.line(self.l_margin, self.get_y(), self.w - self.r_margin, self.get_y())
+            self.set_font(F, "", 8)
+            self.set_text_color(90, 90, 90)
+            self.cell(0, 6, s(f"{SAMPLE_LABEL}   Page {self.page_no()}/{{nb}}"), align="C")
+            self.set_text_color(0, 0, 0)
+
+    pdf = R(format="Letter")
+    pdf.set_margins(18, 16, 18)
+    pdf.set_auto_page_break(True, 20)
+    pdf.set_title(s(f"{title}: sample report"))
+    pdf.set_creator("crashlab sprint_report_generator")
+    if unicode_ok:
+        pdf.add_font("dv", "", fonts[0])
+        pdf.add_font("dv", "B", fonts[1])
+        pdf.add_font("mono", "", fonts[2])
+
+    def H(t):
+        pdf.ln(2)
+        pdf.set_font(F, "B", 14)
+        pdf.set_text_color(20, 50, 100)
+        pdf.multi_cell(0, 7, s(t))
+        pdf.set_text_color(0, 0, 0)
+        pdf.ln(1)
+
+    def H2(t):
+        pdf.set_font(F, "B", 11)
+        pdf.multi_cell(0, 6, s(t))
+        pdf.ln(0.5)
+
+    def P(t, size=10.5, md=True):
+        pdf.set_font(F, "", size)
+        pdf.multi_cell(0, 5.4, s(t), markdown=md)
+        pdf.ln(1.6)
+
+    def B(items, size=10.5):
+        pdf.set_font(F, "", size)
+        for it in items:
+            pdf.set_x(pdf.l_margin + 3)
+            pdf.multi_cell(0, 5.4, s(bullet + " " + it), markdown=True)
+        pdf.ln(1.6)
+
+    def T(rows, widths, head=True, size=9.5):
+        pdf.set_font(F, "", size)
+        with pdf.table(col_widths=widths, text_align="LEFT", line_height=5.2,
+                       headings_style=FontFace(emphasis="BOLD", fill_color=(225, 232, 245)),
+                       first_row_as_headings=head) as t:
+            for r in rows:
+                row = t.row()
+                for c in r:
+                    row.cell(s(c))
+        pdf.ln(3)
+
+    def link_line(text, url):
+        pdf.set_font(F, "", 9.5)
+        pdf.set_text_color(11, 78, 162)
+        pdf.multi_cell(0, 5, s(text), link=url)
+        pdf.set_text_color(0, 0, 0)
+        pdf.ln(0.8)
+
+    # ---------------- page 1: summary first
+    pdf.add_page()
+    pdf.set_font(F, "B", 20)
+    pdf.set_text_color(20, 50, 100)
+    pdf.multi_cell(0, 9, s(f"{title}: sample report"))
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_font(F, "B", 9.5)
+    pdf.set_text_color(120, 85, 0)
+    pdf.multi_cell(0, 5.5, s(SAMPLE_LABEL))
+    pdf.set_text_color(0, 0, 0)
+    if report_date:
+        P(f"Report date: {report_date}", size=9.5)
+    pdf.ln(2)
+
+    if rollback and f:
+        headline = f"{f} of {n} runs ended incomplete at shipping after checkout was rolled back."
+    elif f:
+        headline = f"{f} of {n} runs did not complete the task."
+    else:
+        headline = f"All {n} runs completed the task."
+    pdf.set_font(F, "B", 15)
+    pdf.set_text_color(20, 50, 100)
+    pdf.multi_cell(0, 7.5, s(headline))
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(2)
+
+    agent = ev["agent"] or "agent"
+    model = ev["model"] or "not recorded"
+    task = ev["task"] or "not recorded"
+    P(f"**What was tested.** A {agent} running {model} was given one task in a test shop: \"{task}\" "
+      + ("The first time the agent tried to move from shipping to final review, the shop sent it back to the "
+         "cart and cleared its shipping choice. It could still select shipping again and finish. " if rollback else
+         f"Disruption: {plain(cond)}. ")
+      + (f"This sample covers one disruption: a checkout rollback." if rollback else ""))
+    P(f"**Result.** {p} runs {'recovered' if ev['pass_word'] == 'recoveries' else 'passed'} and {f} "
+      + (f"ended incomplete at shipping. " if f and set(ev['failure_classes']) == {'incomplete_at_shipping'}
+         else f"failed ({class_phrase(ev['failure_classes'], times)}). " if f else "failed. ")
+      + f"That is a {pct(f / n)} observed failure rate; the 95% confidence interval is {ci_text}. "
+        "Every run was graded from the server's records.")
+    P("**Why it matters.** The agent, task and disruption were the same each time, yet the outcomes differed. "
+      "A single successful run would not have shown this failure." if f else
+      "**Why it matters.** Repeated runs under the same disruption show whether one success holds up.")
+    if rollback and f:
+        P("**What to do.** After a rollback, have the agent re-read the current checkout state from the server, "
+          "and confirm the required final state before reporting the task as complete. "
+          "(Proposed change; not tested here.)")
+
+    pdf.ln(1)
+    pdf.set_fill_color(244, 246, 249)
+    pdf.set_draw_color(200, 206, 214)
+    pdf.set_font(F, "", 9.5)
+    missing = rc["not_retained"]
+    note = (f"**Evidence note.** The {n}-run test and its pass rules were set before the first run. "
+            f"The totals and failure type were preserved, but detailed records for {missing} runs were not"
+            + (", so readers cannot inspect either failed run individually" if f == 2 and missing else "")
+            + ". This report does not reconstruct them. Only one disruption was tested, on one agent in a test shop. "
+            f"With only {n} runs, {pct(f / n)} is a rough estimate; the 95% interval runs from {pct(lo)} to {pct(hi)}. "
+            "This applies to this exact setup.")
+    pdf.multi_cell(0, 5, s(note), border=1, fill=True, markdown=True, padding=2.5)
+
+    # ---------------- trial detail
+    H("One recorded recovery, and what is known about the failures")
+    retained = [t for t in ev["trials"] if t["retention"] != "not_retained" and t["outcome"] != "unavailable"]
+    for t in retained:
+        outcome = "Pass" if t["outcome"] == "PASS" else "Fail"
+        H2(f"Trial {t['ordinal']}: a {'recovery' if t['outcome'] == 'PASS' else 'failure'} example ({outcome.lower()})")
+        events = t.get("events") or []
+        if events and "review_rollback" in events:
+            i = events.index("review_rollback")
+            before = events[:i]
+            after = events[i + 1:]
+            P("**Before the rollback:** " + event_sequence(before, arrow) + ".")
+            P("**Rollback:** on the first attempt to reach final review, the shop returned the checkout to the "
+              "cart and cleared the shipping choice.")
+            P("**After the rollback:** " + event_sequence(after, arrow) + ".")
+        elif events:
+            P("**Server events:** " + event_sequence(events, arrow) + ".")
+        fs = t.get("final_state")
+        if isinstance(fs, dict):
+            bits = []
+            if "stage" in fs:
+                bits.append(f"stage {plain(fs['stage'])}")
+            if "shipping" in fs:
+                bits.append(f"{plain(fs['shipping'])} shipping")
+            if "payment_submitted" in fs:
+                bits.append("payment " + ("submitted" if fs["payment_submitted"] else "not submitted"))
+            for k, v in fs.items():
+                if k not in ("stage", "shipping", "payment_submitted"):
+                    bits.append(f"{plain(k)} {plain(v)}")
+            P(f"**Final server state:** {', '.join(bits)}. **{outcome}.**")
+    if f:
+        H2("The failed runs" if f != 1 else "The failed run")
+        if len(ev["failure_classes"]) == 1:
+            only = next(iter(ev["failure_classes"]))
+            known = (f"Both failed runs {CLASS_LABELS.get(only, plain(only))}." if f == 2
+                     else f"The failed run {CLASS_LABELS.get(only, plain(only))}." if f == 1
+                     else f"All {f} failed runs {CLASS_LABELS.get(only, plain(only))}.")
+        else:
+            known = f"Recorded failure types: {class_phrase(ev['failure_classes'], times)}."
+        B([
+            known,
+            "A run passed only if the server recorded the target product, quantity one, standard shipping, "
+            "the final review stage, and no payment submitted.",
+            "The step-by-step server records for the failed runs were not retained, and neither were the "
+            "agent's final messages for any run. Which runs failed is unknown and is not guessed here.",
+        ])
+
+    # ---------------- proposed next checks
+    H("Proposed next checks")
+    P("These are suggestions to test, not measurements. The root cause of the failures cannot be determined "
+      "from the retained records.")
+    checks = []
+    if rollback and f:
+        checks.append("**After a rollback, re-read the checkout state.** Have the agent read the server's current "
+                      "shipping state and reselect shipping before trying to continue to review.")
+    checks.append("**Confirm the final state before finishing.** Have the agent check the server's record of the "
+                  "checkout before it reports the task as complete.")
+    checks.append("**Keep full records next time.** Save each run's outcome, final server state, server events "
+                  "and the agent's final message, so failures can be inspected one by one.")
+    checks.append("**Repeat with a larger sample, set in advance,** if a narrower estimate is needed. A larger "
+                  "sample generally gives a narrower interval.")
+    B(checks)
+
+    # ---------------- methods
+    H("How the test was set up")
+    env = ev["environment"] or "not recorded"
+    env_plain = ("Recorded remote browser session (fresh session per run)"
+                 if "Solari" in str(env) else env)
+    rows = [["Item", "Value agreed before testing"],
+            ["Agent", f"{agent}, model {model}"],
+            ["Model version", ev["model_version"] or "not recorded"],
+            ["Environment", env_plain],
+            ["Task", task],
+            ["Disruption", "Checkout rolled back to the cart (once per run)" if rollback else plain(cond)],
+            ["Runs", f"{n} valid runs; {inv} invalidated by the test setup "
+                     "(logged separately, never counted as agent failures)"],
+            ["Grading source", ev["oracle_definition"] or "The server's own record."],
+            ["Pass rules", "Target product; quantity exactly 1; standard shipping; final stage is review; "
+                           "payment not submitted"],
+            ["Uncertainty", "Two-sided 95% Wilson score interval on the failure probability"],
+            ["Code version fixed before the runs", ev["commit"] or "not recorded"]]
+    T(rows, (58, 112))
+    if not ev["model_version"]:
+        P("The pinned model version was not recorded. It is reported as missing rather than filled in.", size=9.5)
+
+    H("Limits")
+    B([
+        "The rollback disruption was picked because an earlier exploratory stage found that it sometimes "
+        "caused failures. This sample has no runs without a disruption.",
+        "Runs invalidated by the test setup are logged separately and never counted as agent failures.",
+        "The sample was built from the public evidence as recorded. Nothing was rerun or reconstructed.",
+    ])
+
+    # ---------------- appendix
+    H("Appendix: technical record")
+    P("Code identifiers and source files for readers who want to check the numbers.", size=9.5)
+    T([["Field", "Recorded value"],
+       ["Evidence format", ev["format"]],
+       ["Disruption identifier", cond or "not recorded"],
+       ["Failure class identifiers", "; ".join(f"{k} x {v}" for k, v in sorted(ev["failure_classes"].items())) or "none"],
+       ["Grading source identifier", f"{ev['oracle_source']}; agent_self_report_is_oracle = false"],
+       ["Environment as recorded", env],
+       ["Per-run records", f"{rc['retained']} retained; {rc['partially_retained']} partially retained; "
+                           f"{rc['not_retained']} not retained"],
+       ["95% Wilson interval check", ev["ci_check"]],
+       ["Evidence file", f"{evidence_name}"],
+       ["Evidence SHA-256", evidence_sha]], (52, 118), size=8.5)
+    pdf.set_font(F, "B", 10)
+    pdf.multi_cell(0, 5.5, s("Sources"))
+    pdf.ln(0.5)
+    for text, path, commit in SAMPLE_SOURCES:
+        link_line(text, f"{REPO_URL}/blob/{commit}/{path}")
+    link_line("Sample report page, with the free demo and sprint details", SAMPLE_PAGE_URL)
+    link_line("Book a fit call", FIT_CALL_URL)
+
+    pdf.output(out_path)
+    return pdf.pages_count
+
+
+
 # ---------------------------------------------------------------- PDF
 def _load_fpdf():
     try:
@@ -832,7 +1185,7 @@ def build_pdf(ev, label, title, out_path, report_date, evidence_name, evidence_s
     if ev["campaign_name"]:
         lines.append(f"Campaign: {ev['campaign_name']}")
     lines.append(f"Subject: model {model}" + (f" ({ev['agent']})" if ev["agent"] else "")
-                 + f"; condition(s): {cond_names}")
+                 + f"; {'disruptions' if len(conds) > 1 else 'disruption'}: {cond_names}")
     if ev["is_m1c"]:
         lines.append(f"Source: Agent Crash Lab M1C characterization (public, {ev['repo']})")
     else:
@@ -870,7 +1223,7 @@ def build_pdf(ev, label, title, out_path, report_date, evidence_name, evidence_s
     H("1. Executive summary")
     verb = "recovered" if pw == "recoveries" else "passed"
     P(f"Across **{n} valid trials**, the agent under test (model {model}) **{verb} {p} times and failed {f} times** "
-      f"under condition(s): {cond_names}. **{inv} invalid infrastructure "
+      f"under {'disruptions' if len(conds) > 1 else 'disruption'}: {cond_names}. **{inv} invalid infrastructure "
       f"{'attempt' if inv == 1 else 'attempts'}** {'was' if inv == 1 else 'were'} recorded separately and "
       f"{'is' if inv == 1 else 'are'} not counted as "
       f"{'an agent failure' if inv == 1 else 'agent failures'}.")
@@ -897,7 +1250,7 @@ def build_pdf(ev, label, title, out_path, report_date, evidence_name, evidence_s
             ["Agent", ev["agent"] or NR],
             ["Environment", ev["environment"] or NR],
             ["Task", ev["task"] or NR],
-            ["Condition(s) / perturbation(s)", cond_names],
+            ["Disruptions" if len(conds) > 1 else "Disruption", cond_names],
             ["Valid trials", f"{n} (invalid infrastructure trials recorded separately: {inv})"],
             ["Oracle", f"{ev['oracle_source'] or NR} (agent_self_report_is_oracle = false)"],
             ["Oracle definition", ev["oracle_definition"] or NR],
@@ -1022,7 +1375,7 @@ def build_pdf(ev, label, title, out_path, report_date, evidence_name, evidence_s
                     "future runs.")
     if (hi - lo) > 0.20:
         recs.append(f"**Consider a larger, separately frozen sample.** The Wilson interval spans "
-                    f"{pct(hi - lo)} at n = {n}; a larger pre-registered n would narrow it.")
+                    f"{(hi - lo) * 100:.1f} percentage points at n = {n}; a larger sample set in advance generally narrows it.")
     if len(conds) <= 1:
         recs.append("**Add conditions only as separately specified experiments**, each with its own frozen spec.")
     recs.append("**Keep an oracle independent of the agent.** Grade on authoritative state, never on the "
@@ -1120,7 +1473,10 @@ def main(argv=None):
     sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     out_dir = os.path.dirname(os.path.abspath(a.output))
     os.makedirs(out_dir, exist_ok=True)
-    pages = build_pdf(ev, label, a.title, a.output, a.report_date, os.path.basename(a.evidence), sha)
+    if label["kind"] == "m1c_sample":
+        pages = build_sample_pdf(ev, a.title, a.output, a.report_date, os.path.basename(a.evidence), sha)
+    else:
+        pages = build_pdf(ev, label, a.title, a.output, a.report_date, os.path.basename(a.evidence), sha)
     summary = {
         "output": a.output, "pages": pages, "format": ev["format"], "label_kind": label["kind"],
         "banner": label["banner"], "client": label["client"],

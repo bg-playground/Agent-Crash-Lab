@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -80,6 +81,21 @@ class SprintReportStdlibTests(unittest.TestCase):
         self.assertIn("sample", label["banner"].lower())
         self.assertIn("m1c", label["banner"].lower())
         self.assertNotIn("grade", json.dumps(ev).lower())
+
+    def test_m1c_oracle_definition_comes_from_frozen_spec(self) -> None:
+        ev = normalize(self.m1c)
+        self.assertIn("server's own record", ev["oracle_definition"])
+        self.assertIn("never used", ev["oracle_definition"])
+        spec = (HERE / "M1C_FROZEN_SPEC.md").read_text(encoding="utf-8")
+        self.assertIn("server-authoritative oracle", spec)
+        self.assertIn("Do not use the agent's self-reported success/failure as the oracle.", spec)
+
+    def test_m1c_trial_events_are_kept_for_retained_trials_only(self) -> None:
+        ev = normalize(self.m1c)
+        by_ordinal = {t["ordinal"]: t for t in ev["trials"]}
+        self.assertEqual(by_ordinal[20]["events"].count("shipping_required"), 6)
+        self.assertIn("review_rollback", by_ordinal[20]["events"])
+        self.assertTrue(all(by_ordinal[i]["events"] is None for i in range(1, 20)))
 
     def test_normalize_generic_campaign_honesty(self) -> None:
         ev = normalize(self.generic)
@@ -261,6 +277,65 @@ class SprintReportPdfTests(unittest.TestCase):
             self.assertGreaterEqual(payload["pages"], 3)
             self.assertIs(payload["agent_self_report_is_oracle"], False)
             self.assertNotIn(b"grade", data.lower())
+        finally:
+            temp_dir.cleanup()
+
+    @staticmethod
+    def _text(pdf: Path) -> str:
+        import shutil
+
+        if not shutil.which("pdftotext"):
+            raise unittest.SkipTest("pdftotext (poppler-utils) not installed")
+        out = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], capture_output=True, text=True, check=True)
+        return out.stdout
+
+    def test_m1c_sample_opens_with_plain_language_summary(self) -> None:
+        output, payload, temp_dir = self._build(M1C_EVIDENCE)
+        try:
+            text = self._text(output)
+            first_page = text.split("\f")[0]
+            flat = " ".join(text.split())
+            self.assertIn("2 of 20 runs ended incomplete at shipping after checkout was rolled back.",
+                          " ".join(first_page.split()))
+            self.assertIn("Sample report from a public test-shop run. Not a client engagement.", first_page)
+            self.assertNotIn("Disclaimer", text)
+            self.assertIn("This sample covers one disruption: a checkout rollback.", flat)
+            self.assertIn("Trial 20: a recovery example", flat)
+            self.assertIn("review was refused (6 times)", flat)
+            self.assertIn("Both failed runs ended incomplete at shipping.", flat)
+            self.assertIn("neither were the agent's final messages for any run", flat)
+            self.assertEqual(flat.count("Evidence note."), 1)
+            self.assertNotIn("unavailable (not retained)", text)
+            self.assertNotIn("condition(s)", text)
+            for token in ("M1C", "M2 ", "Solari", "review_rollback", "incomplete_at_shipping"):
+                body = flat.split("Appendix: technical record")[0]
+                self.assertNotIn(token, body, token)
+            self.assertEqual(payload["pages"], 3)
+        finally:
+            temp_dir.cleanup()
+
+    @staticmethod
+    def _links(pdf: Path) -> str:
+        import zlib
+
+        data = pdf.read_bytes()
+        uris = set(re.findall(rb"/URI\s*\((.*?)\)", data))
+        for m in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.S):
+            try:
+                uris.update(re.findall(rb"/URI\s*\((.*?)\)", zlib.decompress(m.group(1))))
+            except zlib.error:
+                continue
+        return " ".join(u.decode("latin-1") for u in sorted(uris))
+
+    def test_m1c_sample_links_sources_at_commits_that_contain_them(self) -> None:
+        output, payload, temp_dir = self._build(M1C_EVIDENCE)
+        try:
+            links = self._links(output)
+            self.assertIn("blob/d45a0b66bdf5e6441408513987a655e19978c26b/projects/agent-crash-lab-m1/"
+                          "M1C_FROZEN_SPEC.md", links)
+            self.assertIn("blob/4623efffe5c53363d05ea7535d016085bf969af1/projects/agent-crash-lab-m1/"
+                          "evidence/m1c_characterization.json", links)
+            self.assertIn("https://cal.com/brad-guider-zjgfnw/studio-fit-call", links)
         finally:
             temp_dir.cleanup()
 
