@@ -4,6 +4,7 @@
   crashlab run --agent-cmd "<command>"  run your own agent command against the local target
   crashlab serve                        serve the local ChaosShop target only
   crashlab view [evidence ...]          open a local results dashboard (offline, one HTML file)
+  crashlab gate evidence.json           check results against thresholds (for CI) and summarize them
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from crashlab.campaign import (
     write_outputs,
 )
 from crashlab.demo_agent import DEMO_LABEL, ScriptedDemoAgent
+from crashlab.gate import add_gate_parser, cmd_gate
 
 
 def _conditions(spec: str, trials: int, shop: str = "classic") -> list[str]:
@@ -265,13 +267,15 @@ def main(argv: list[str] | None = None) -> int:
     view.add_argument("--serve", action="store_true", help="also serve the dashboard on 127.0.0.1 until Ctrl+C")
     view.add_argument("--port", type=int, default=8765, help="port for --serve (default 8765)")
 
+    add_gate_parser(sub)
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
         return 0
     if getattr(args, "trials", 1) < 1:
         raise SystemExit("--trials must be at least 1")
-    return {"demo": cmd_demo, "run": cmd_run, "serve": cmd_serve, "view": cmd_view}[args.command](args)
+    return {"demo": cmd_demo, "run": cmd_run, "serve": cmd_serve, "view": cmd_view, "gate": cmd_gate}[args.command](args)
 
 
 if __name__ == "__main__":
