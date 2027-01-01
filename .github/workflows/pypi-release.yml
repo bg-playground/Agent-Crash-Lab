@@ -1,0 +1,91 @@
+name: Build and publish to PyPI
+
+on:
+  pull_request:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: python -m pip install build twine
+      - name: Verify release tag
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}
+        run: python scripts/check_release.py tag
+      - name: Build wheel and source distribution
+        run: python -m build
+      - name: Check distributions
+        run: |
+          python -m twine check --strict dist/*
+          python scripts/check_distributions.py dist
+      - name: Test the installed core wheel outside the repository
+        run: |
+          python -m venv "$RUNNER_TEMP/crashlab-wheel"
+          wheel=$(realpath dist/*.whl)
+          "$RUNNER_TEMP/crashlab-wheel/bin/python" -m pip install "$wheel"
+          mkdir -p "$RUNNER_TEMP/crashlab-outside"
+          cd "$RUNNER_TEMP/crashlab-outside"
+          "$RUNNER_TEMP/crashlab-wheel/bin/crashlab" --help
+          "$RUNNER_TEMP/crashlab-wheel/bin/python" -c 'import crashlab; assert "site-packages" in crashlab.__file__, crashlab.__file__'
+          "$RUNNER_TEMP/crashlab-wheel/bin/python" -m pip install "$wheel[browser]"
+          "$RUNNER_TEMP/crashlab-wheel/bin/python" -m playwright install --with-deps chromium
+          "$RUNNER_TEMP/crashlab-wheel/bin/crashlab" demo
+          "$RUNNER_TEMP/crashlab-wheel/bin/crashlab" view --no-open
+          test -f crashlab-demo-output/crashlab-view.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    if: >-
+      (github.event_name == 'release' && github.event.action == 'published') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/agent-crash-lab
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: pypi-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/
+      - name: Check for a duplicate release trigger
+        id: duplicate
+        run: python scripts/check_release.py duplicate
+      - name: Publish using PyPI Trusted Publishing
+        if: steps.duplicate.outputs.publish == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/

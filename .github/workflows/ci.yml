@@ -50,7 +50,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install crashlab
-        run: python3 -m pip install .
+        run: python3 -m pip install '.[browser]'
       - name: Install headless Chromium
         run: python3 -m playwright install --with-deps chromium
       - name: Run the demo with no keys

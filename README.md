@@ -1,6 +1,6 @@
 # Agent Crash Lab
 
-![Agent Crash Lab — controlled experiment, deterministic perturbation, and evidence-based reliability characterization](docs/assets/agent-crash-lab-readme-hero.png)
+![Agent Crash Lab — controlled experiment, deterministic perturbation, and evidence-based reliability characterization](https://raw.githubusercontent.com/bg-playground/Agent-Crash-Lab/main/docs/assets/agent-crash-lab-readme-hero.png)
 
 > **Your AI agent passed the demo. Crash Lab finds out whether it survives reality.**
 
@@ -12,14 +12,28 @@ Agent Crash Lab is a chaos-engineering and reliability-testing project for auton
 
 Run a short local failure campaign and get a validated evidence bundle plus a short HTML/Markdown report. No Solari account, no model key, no network calls during the run.
 
+**Install from PyPI (coming soon; not published yet):**
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install agent-crash-lab              # zero-dependency core: crashlab view and crashlab gate
+pip install "agent-crash-lab[browser]"   # also install Playwright for crashlab demo and crashlab run
+python -m playwright install chromium   # skip if Google Chrome is already installed
+crashlab demo
+```
+
+Until the package is published to PyPI, **install from a clone**:
+
 ```bash
 git clone https://github.com/bg-playground/Agent-Crash-Lab.git
 cd Agent-Crash-Lab
 python3 -m venv .venv && source .venv/bin/activate
-pip install .
+pip install '.[browser]'
 python -m playwright install chromium   # skip if Google Chrome is already installed
 crashlab demo
 ```
+
+The core package has no runtime dependencies. Optional extras: `browser` (Playwright for local campaigns), `real-agent` (browser-use and httpx for the [browser-use example adapter](https://github.com/bg-playground/Agent-Crash-Lab/blob/main/examples/crashlab-local/browser_use_openai_agent.py)), `live` (adds the Solari experiments and PDF reports), and `all`. The example adapters and historical Solari experiments remain in the repository clone; use, for example, `pip install '.[real-agent]'` there.
 
 `crashlab demo` starts the local ChaosShop checkout target on localhost, runs 8 trials across the baseline and the four frozen perturbations (`session_expiry`, `stale_cart_view`, `transient_shipping_failure`, `review_rollback`) in a local headless browser, grades each trial from the server's own state, and writes `crashlab-demo-output/evidence.json` (validated `crashlab-campaign-evidence-v1`), `report.html` and `report.md`.
 
@@ -140,7 +154,7 @@ crashlab gate crashlab-run-output/evidence.json --max-false-success-claims 0 --m
 crashlab gate new/evidence.json --baseline old/evidence.json
 ```
 
-It exits 0 when every threshold is met, 1 when one is exceeded, and 2 when the evidence or a threshold cannot be read. [`.github/workflows/crashlab-demo-gate.yml`](.github/workflows/crashlab-demo-gate.yml) runs the action against the no-key demo policy on every pull request in this repository.
+It exits 0 when every threshold is met, 1 when one is exceeded, and 2 when the evidence or a threshold cannot be read. [`.github/workflows/crashlab-demo-gate.yml`](https://github.com/bg-playground/Agent-Crash-Lab/blob/main/.github/workflows/crashlab-demo-gate.yml) runs the action against the no-key demo policy on every pull request in this repository.
 
 ## The result
 
@@ -154,11 +168,11 @@ That is intentionally a finite-sample characterization of one frozen agent/task/
 
 | Reviewer path | What it contains |
 | --- | --- |
-| [Agent Crash Lab project](projects/agent-crash-lab-m1/) | Architecture, experiment history, validation commands, repository map |
-| [Reviewer brief](projects/agent-crash-lab-m1/SUBMISSION.md) | Fastest path through the challenge submission and why the result matters |
-| [Frozen M1C protocol](projects/agent-crash-lab-m1/M1C_FROZEN_SPEC.md) | The 20-valid-trial reliability protocol frozen before live execution |
-| [Canonical evidence](projects/agent-crash-lab-m1/evidence/m1c_characterization.json) | Sanitized machine-readable M1C result and explicit evidence-retention gaps |
-| [M2 evidence/reporting spec](projects/agent-crash-lab-m1/M2_FROZEN_SPEC.md) | Frozen rules for converting the live result into reviewer evidence |
+| [Agent Crash Lab project](https://github.com/bg-playground/Agent-Crash-Lab/tree/main/projects/agent-crash-lab-m1/) | Architecture, experiment history, validation commands, repository map |
+| [Reviewer brief](https://github.com/bg-playground/Agent-Crash-Lab/blob/main/projects/agent-crash-lab-m1/SUBMISSION.md) | Fastest path through the challenge submission and why the result matters |
+| [Frozen M1C protocol](https://github.com/bg-playground/Agent-Crash-Lab/blob/main/projects/agent-crash-lab-m1/M1C_FROZEN_SPEC.md) | The 20-valid-trial reliability protocol frozen before live execution |
+| [Canonical evidence](https://github.com/bg-playground/Agent-Crash-Lab/blob/main/projects/agent-crash-lab-m1/evidence/m1c_characterization.json) | Sanitized machine-readable M1C result and explicit evidence-retention gaps |
+| [M2 evidence/reporting spec](https://github.com/bg-playground/Agent-Crash-Lab/blob/main/projects/agent-crash-lab-m1/M2_FROZEN_SPEC.md) | Frozen rules for converting the live result into reviewer evidence |
 
 The standalone HTML evidence report is generated deterministically from the canonical sanitized artifact:
 
@@ -256,14 +270,14 @@ Agent Crash Lab was developed with AI-assisted engineering, including implementa
 
 ## Repository layout
 
-This repository began as a fork of the public Solari cookbook for the Solari engineering challenge. The upstream cookbook examples are intentionally retained under [`examples/`](examples/) for provenance and reference.
+This repository began as a fork of the public Solari cookbook for the Solari engineering challenge. The upstream cookbook examples are intentionally retained under [`examples/`](https://github.com/bg-playground/Agent-Crash-Lab/tree/main/examples/) for provenance and reference.
 
-Agent Crash Lab lives under [`projects/`](projects/):
+Agent Crash Lab lives under [`projects/`](https://github.com/bg-playground/Agent-Crash-Lab/tree/main/projects/):
 
-- [`projects/agent-crash-lab-m0/`](projects/agent-crash-lab-m0/) — initial harness proof;
-- [`projects/agent-crash-lab-m1/`](projects/agent-crash-lab-m1/) — autonomous-agent experiments, frozen protocols, M1C characterization, evidence contract, tests, and reviewer documentation.
+- [`projects/agent-crash-lab-m0/`](https://github.com/bg-playground/Agent-Crash-Lab/tree/main/projects/agent-crash-lab-m0/) — initial harness proof;
+- [`projects/agent-crash-lab-m1/`](https://github.com/bg-playground/Agent-Crash-Lab/tree/main/projects/agent-crash-lab-m1/) — autonomous-agent experiments, frozen protocols, M1C characterization, evidence contract, tests, and reviewer documentation.
 
-For the shortest review, continue with the **[Agent Crash Lab reviewer brief](projects/agent-crash-lab-m1/SUBMISSION.md)**.
+For the shortest review, continue with the **[Agent Crash Lab reviewer brief](https://github.com/bg-playground/Agent-Crash-Lab/blob/main/projects/agent-crash-lab-m1/SUBMISSION.md)**.
 
 ## Attribution
 

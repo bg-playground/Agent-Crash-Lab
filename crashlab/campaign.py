@@ -21,25 +21,27 @@ from urllib.parse import urlencode
 
 
 def _find_repo_root() -> Path:
-    """Find the checkout that holds the stdlib evidence/report modules.
-
-    Works for an editable install (package lives in the checkout) and for a plain
-    ``pip install .`` (package lives in site-packages, so look from the cwd).
-    """
-    candidates = [Path(__file__).resolve().parent.parent]
+    """Prefer the source checkout, otherwise use the evidence modules in the wheel."""
+    package = Path(__file__).resolve().parent
+    root = package.parent
+    if (root / "projects" / "agent-crash-lab-m1" / "campaign_evidence.py").is_file():
+        return root
+    bundled = package / "_bundled"
+    if (bundled / "campaign_evidence.py").is_file():
+        return bundled
     cwd = Path.cwd().resolve()
-    candidates += [cwd, *cwd.parents]
-    for c in candidates:
+    for c in [cwd, *cwd.parents]:
         if (c / "projects" / "agent-crash-lab-m1" / "campaign_evidence.py").is_file():
             return c
     raise ModuleNotFoundError(
-        "Crash Lab evidence modules not found. Run crashlab from a clone of "
+        "Crash Lab evidence modules not found. Reinstall agent-crash-lab or run from a clone of "
         "https://github.com/bg-playground/Agent-Crash-Lab."
     )
 
 
 REPO_ROOT = _find_repo_root()
-M1_DIR = REPO_ROOT / "projects" / "agent-crash-lab-m1"
+_BUNDLED = REPO_ROOT == Path(__file__).resolve().parent / "_bundled"
+M1_DIR = REPO_ROOT if _BUNDLED else REPO_ROOT / "projects" / "agent-crash-lab-m1"
 if str(M1_DIR) not in sys.path:
     sys.path.insert(0, str(M1_DIR))
 
@@ -252,7 +254,7 @@ def run_campaign(
                 from playwright.sync_api import sync_playwright
             except ImportError as exc:
                 raise InfrastructureInvalid(
-                    "playwright is not installed. Run: pip install playwright && python -m playwright install chromium"
+                    "playwright is not installed. Run: pip install playwright && python -m playwright install chromium (or install the agent-crash-lab[browser] extra)"
                 ) from exc
             pw_ctx = sync_playwright().start()
             browser, result.browser = launch_browser(pw_ctx)
@@ -393,6 +395,16 @@ def run_campaign(
 
 
 def git_commit() -> str:
+    if _BUNDLED:
+        from crashlab import __version__
+
+        try:
+            commit = (REPO_ROOT / "BUILD_COMMIT").read_text(encoding="utf-8").strip()
+            if commit:
+                return commit
+        except OSError:
+            pass
+        return f"crashlab-{__version__}-not-a-git-checkout"
     try:
         out = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=10
