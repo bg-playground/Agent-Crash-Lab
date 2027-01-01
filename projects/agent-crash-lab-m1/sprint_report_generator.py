@@ -990,6 +990,8 @@ def build_sample_pdf(ev, title, out_path, report_date, evidence_name, evidence_s
     if not ev["model_version"]:
         P("The pinned model version was not recorded. It is reported as missing rather than filled in.", size=9.5)
 
+    # Keep the limits and the whole technical appendix together on the last page.
+    pdf.add_page()
     H("Limits")
     B([
         "The rollback disruption was picked because an earlier exploratory stage found that it sometimes "

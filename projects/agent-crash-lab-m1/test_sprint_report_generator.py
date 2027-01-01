@@ -311,6 +311,19 @@ class SprintReportPdfTests(unittest.TestCase):
                 body = flat.split("Appendix: technical record")[0]
                 self.assertNotIn(token, body, token)
             self.assertEqual(payload["pages"], 3)
+            pages = [" ".join(page.split()) for page in text.split("\f") if page.strip()]
+            self.assertIn("This applies to this exact setup.", pages[0])
+            self.assertIn("Which runs failed is unknown and is not guessed here.", pages[0])
+            self.assertIn("Proposed next checks", pages[1])
+            self.assertIn("How the test was set up", pages[1])
+            self.assertIn("The pinned model version was not recorded.", pages[1])
+            self.assertNotIn("Appendix: technical record", pages[1])
+            self.assertIn("Limits", pages[2])
+            self.assertIn("Appendix: technical record", pages[2])
+            self.assertIn("Evidence format", pages[2])
+            self.assertIn("Evidence SHA-256", pages[2])
+            self.assertIn("Book a fit call", pages[2])
+            self.assertEqual(text.count("Disruption identifier"), 1)
         finally:
             temp_dir.cleanup()
 
