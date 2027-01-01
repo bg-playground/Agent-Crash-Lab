@@ -14,3 +14,6 @@ projects/agent-crash-lab-m1/evidence/generic_sprint_report.pdf
 *.egg-info/
 crashlab-demo-output/
 crashlab-run-output/
+build/
+dist/
+crashlab/_bundled/

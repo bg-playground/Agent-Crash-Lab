@@ -1,0 +1,11 @@
+# Distribute only the runtime package and its packaging metadata.
+prune .github
+prune docs
+prune examples
+prune projects
+prune tests
+include _build_backend.py
+include README.md LICENSE pyproject.toml MANIFEST.in
+recursive-include crashlab *.py
+include crashlab/_bundled/BUILD_COMMIT
+global-exclude __pycache__ *.py[cod] .DS_Store
