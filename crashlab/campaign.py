@@ -16,7 +16,25 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlencode
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+def _find_repo_root() -> Path:
+    """Find the checkout that holds the stdlib evidence/report modules.
+
+    Works for an editable install (package lives in the checkout) and for a plain
+    ``pip install .`` (package lives in site-packages, so look from the cwd).
+    """
+    candidates = [Path(__file__).resolve().parent.parent]
+    cwd = Path.cwd().resolve()
+    candidates += [cwd, *cwd.parents]
+    for c in candidates:
+        if (c / "projects" / "agent-crash-lab-m1" / "campaign_evidence.py").is_file():
+            return c
+    raise ModuleNotFoundError(
+        "Crash Lab evidence modules not found. Run crashlab from a clone of "
+        "https://github.com/bg-playground/Agent-Crash-Lab."
+    )
+
+
+REPO_ROOT = _find_repo_root()
 M1_DIR = REPO_ROOT / "projects" / "agent-crash-lab-m1"
 if str(M1_DIR) not in sys.path:
     sys.path.insert(0, str(M1_DIR))
