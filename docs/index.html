@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Crash Lab: sample Agent Reliability Sprint report</title>
+<meta name="description" content="Agent Crash Lab checks whether AI agents hold up under real failures, graded by server state rather than the agent's own success message. Read the public sample sprint report.">
+<style>
+  :root { --navy:#0b1f3a; --ink:#1d2733; --muted:#54616f; --line:#dfe4ea; --accent:#b8860b; --bg:#f7f8fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:#fff; line-height:1.6; }
+  header, main, footer { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+  header { padding-top: 48px; padding-bottom: 8px; }
+  .brand { font-weight:700; letter-spacing:.02em; color:var(--navy); }
+  h1 { font-size: 2.1rem; line-height:1.2; color:var(--navy); margin: 12px 0 16px; }
+  h2 { font-size: 1.4rem; color:var(--navy); margin-top: 44px; border-top:1px solid var(--line); padding-top: 28px; }
+  p.lead { font-size: 1.15rem; }
+  .muted { color: var(--muted); }
+  .banner { background:#fff7e0; border:1px solid #ecd58a; border-radius:8px; padding:10px 14px; font-weight:600; }
+  .stats { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin: 18px 0; }
+  .stat { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .stat b { display:block; font-size:1.6rem; color:var(--navy); }
+  .pages img { width:100%; height:auto; border:1px solid var(--line); border-radius:6px; margin: 10px 0; background:#fff; }
+  .btn { display:inline-block; padding:10px 18px; border-radius:8px; text-decoration:none; font-weight:600; margin: 6px 8px 6px 0; }
+  .btn.primary { background:var(--navy); color:#fff; }
+  .btn.secondary { border:1px solid var(--navy); color:var(--navy); }
+  pre { background:#0f1722; color:#e6edf3; padding:14px 16px; border-radius:8px; overflow-x:auto; }
+  .offer { background:var(--bg); border:1px solid var(--line); border-radius:12px; padding: 8px 22px 22px; }
+  footer { padding: 32px 20px 48px; color:var(--muted); font-size:.95rem; }
+  a { color:#0b4ea2; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Agent Crash Lab</div>
+  <h1>Your agent said it succeeded. Did the server agree?</h1>
+  <p class="lead">After a timeout, a partial write or a stale page, an agent can finish and report success while the server state says the work was never completed. Those runs rarely show up as errors, so they tend to surface later, in production.</p>
+  <p>Agent Crash Lab measures how often that happens, and how often the agent recovers, under failures that are fixed before the first run.</p>
+</header>
+
+<main>
+  <h2>What Crash Lab does</h2>
+  <ul>
+    <li><strong>Frozen failure campaigns.</strong> The task, the disruptions (for example a checkout that rolls back from review, an expired session or a stale cart view) and the pass rules are fixed before any trial runs, and the same condition is repeated across many trials.</li>
+    <li><strong>Graded by server state.</strong> Pass or fail comes from the server's own record of what happened, never from the agent's final message.</li>
+    <li><strong>Infrastructure kept separate.</strong> Attempts that fail because of the test setup are logged separately and never counted as agent failures.</li>
+    <li><strong>An evidence report.</strong> Results come with the observed failure rate, a 95% Wilson interval, failure classes, and an honest account of which per-trial evidence was kept.</li>
+  </ul>
+
+  <h2>Sample report</h2>
+  <p class="banner">SAMPLE REPORT - built from public Agent Crash Lab M1C evidence; not a client engagement</p>
+  <p>The sample is a 5-page Agent Reliability Sprint report built from the public M1C characterization in the <a href="https://github.com/bg-playground/Agent-Crash-Lab">Agent Crash Lab repository</a>. In that frozen setup, the same browser-use agent ran the same checkout task under the same <code>review_rollback</code> disruption.</p>
+
+  <div class="stats">
+    <div class="stat"><b>20</b>valid trials</div>
+    <div class="stat"><b>18</b>recoveries</div>
+    <div class="stat"><b>2</b>failures</div>
+    <div class="stat"><b>10.0%</b>observed failure rate</div>
+    <div class="stat"><b style="white-space:nowrap">2.8%–30.1%</b>95% Wilson interval, failure</div>
+  </div>
+  <p>Both failures ended <code>incomplete_at_shipping</code>. This is a finite-sample characterization of one frozen agent, task and environment, not a reliability figure for the model or for agents in general.</p>
+  <p class="muted">Retention note: per-trial detail wasn't kept for 19 of the 20 trials; trial 20 is partially retained. Which of the unretained trials failed is unknown and is deliberately not shown. Nothing is reconstructed.</p>
+
+  <p>
+    <a class="btn primary" href="agent-crash-lab-sample-sprint-report.pdf">Download the sample report (PDF, 5 pages)</a>
+  </p>
+
+  <div class="pages">
+    <img src="sample-report/page-1.png" alt="Sample report page 1: cover and disclaimer" loading="lazy">
+    <img src="sample-report/page-2.png" alt="Sample report page 2: executive summary, frozen protocol and findings" loading="lazy">
+    <img src="sample-report/page-3.png" alt="Sample report page 3: findings, verified scorecard and start of trial view" loading="lazy">
+    <img src="sample-report/page-4.png" alt="Sample report page 4: trial view, recommendations and limitations" loading="lazy">
+    <img src="sample-report/page-5.png" alt="Sample report page 5: evidence source appendix" loading="lazy">
+  </div>
+
+  <h2 id="try-it">Try it</h2>
+  <p>The code, frozen protocols, evidence and offline report generators are open source (MIT). You can regenerate the evidence report behind this sample with no API keys:</p>
+  <pre><code>git clone https://github.com/bg-playground/Agent-Crash-Lab.git
+cd Agent-Crash-Lab/projects/agent-crash-lab-m1
+python3 m2_report.py</code></pre>
+  <p>A no-key <code>crashlab demo</code> command that runs a short local failure campaign is in progress. Until it lands, start from the <a href="https://github.com/bg-playground/Agent-Crash-Lab">repository</a>.</p>
+
+  <h2>Agent Crash Lab sprint, $2,497</h2>
+  <div class="offer">
+    <p>A fixed-scope sprint that runs a frozen failure campaign against your agent, grades every trial by server state, and delivers a checked evidence report like the sample above, with a prioritized list of what to fix.</p>
+    <p>
+      <a class="btn primary" href="https://buy.stripe.com/6oUfZh4hXgje37iaAScwg00">Book the sprint ($2,497)</a>
+      <a class="btn secondary" href="https://cal.com/brad-guider-zjgfnw/studio-fit-call">Book a fit call</a>
+    </p>
+  </div>
+</main>
+
+<footer>
+  Agent Crash Lab by Brad Guider · <a href="https://github.com/bg-playground/Agent-Crash-Lab">Source on GitHub</a>
+</footer>
+</body>
+</html>

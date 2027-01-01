@@ -4,6 +4,8 @@
 
 > **Your AI agent passed the demo. Crash Lab finds out whether it survives reality.**
 
+**Sample report:** [read the public sample Agent Reliability Sprint report](https://bg-playground.github.io/Agent-Crash-Lab/)
+
 Agent Crash Lab is a chaos-engineering and reliability-testing project for autonomous computer-use agents, built on Solari. It creates deterministic adversarial web environments, runs a real autonomous browser agent in recorded Solari Browser sessions, and judges outcomes with server-authoritative state rather than trusting the agent's own final message.
 
 ## The result
@@ -110,7 +112,7 @@ python3 -m pip install -r requirements.txt
 python3 -m unittest -v
 ```
 
-The previous combined offline gate was **92 tests**. The full suite is now **128 tests**: those original checks, the relocated Wilson re-export assertion, and the generic campaign evidence tests. The generic campaign tests also run in the zero-dependency path.
+The previous combined offline gate was **92 tests**. The full suite is now **145 tests**: those original checks, the relocated Wilson re-export assertion, and the generic campaign evidence tests. The generic campaign tests also run in the zero-dependency path.
 
 Live agent experiments additionally require Python 3.11+, the dependencies in `requirements.txt`, and locally configured `SOLARI_API_KEY` and `OPENAI_API_KEY`. Never commit secrets or capability URLs.
 
