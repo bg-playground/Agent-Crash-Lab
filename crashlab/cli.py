@@ -3,6 +3,7 @@
   crashlab demo                         no-key local demo with the bundled scripted policy
   crashlab run --agent-cmd "<command>"  run your own agent command against the local target
   crashlab serve                        serve the local ChaosShop target only
+  crashlab view [evidence ...]          open a local results dashboard (offline, one HTML file)
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ def _finish(result, data, out_dir: Path, started: float) -> int:
     print(f"Report: {paths['html']}")
     print(f"Markdown: {paths['markdown']}")
     print(f"Elapsed: {elapsed:.1f}s")
+    print(f"Explore it locally: crashlab view {paths['evidence']}")
     if result.aborted_reason:
         print(f"ABORTED: {result.aborted_reason}")
         return 3
@@ -156,6 +158,51 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_view(args: argparse.Namespace) -> int:
+    import functools
+    import http.server
+    import webbrowser
+
+    from crashlab.view import ViewError, resolve_inputs, write_dashboard
+
+    try:
+        files = resolve_inputs(args.paths)
+    except ViewError as exc:
+        print(f"crashlab view: {exc}", file=sys.stderr)
+        return 2
+    output = Path(args.output) if args.output else files[0].parent / "crashlab-view.html"
+    try:
+        data = write_dashboard(files, output)
+    except ViewError as exc:
+        print(f"crashlab view: {exc}", file=sys.stderr)
+        return 2
+    print(f"Dashboard ({len(files)} evidence file{'s' if len(files) != 1 else ''}): {output.resolve()}")
+    for run in data["runs"]:
+        rate = f"{run['failure_rate']:.1%}" if run["failure_rate"] is not None else "n/a"
+        print(f"  {run['label']}: {run['valid_trials']} valid trials, observed failure rate {rate}")
+    url = output.resolve().as_uri()
+    server = None
+    if args.serve:
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(output.resolve().parent))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler)
+        url = f"http://127.0.0.1:{server.server_address[1]}/{output.name}"
+    print(f"Open: {url}")
+    if not args.no_open:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    if server is not None:
+        print("Serving on localhost only. Press Ctrl+C to stop.")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+    return 0
+
+
 def _add_campaign_args(p: argparse.ArgumentParser, default_out: str) -> None:
     p.add_argument("--trials", type=int, default=8, help="number of trials (default 8)")
     p.add_argument(
@@ -200,13 +247,31 @@ def main(argv: list[str] | None = None) -> int:
     serve = sub.add_parser("serve", help="serve the local ChaosShop target")
     serve.add_argument("--port", type=int, default=3000)
 
+    view = sub.add_parser(
+        "view",
+        help="write a local, offline results dashboard from evidence.json files and open it",
+        description=(
+            "Build a single self-contained HTML dashboard from one or more evidence.json files "
+            "(or folders containing them). Works offline: no hosting, no login, no network calls."
+        ),
+    )
+    view.add_argument(
+        "paths",
+        nargs="*",
+        help="evidence.json files or folders (default: crashlab-demo-output, then crashlab-run-output)",
+    )
+    view.add_argument("--output", default=None, help="HTML file to write (default: crashlab-view.html next to the first evidence file)")
+    view.add_argument("--no-open", action="store_true", help="do not open the dashboard in a browser")
+    view.add_argument("--serve", action="store_true", help="also serve the dashboard on 127.0.0.1 until Ctrl+C")
+    view.add_argument("--port", type=int, default=8765, help="port for --serve (default 8765)")
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
         return 0
     if getattr(args, "trials", 1) < 1:
         raise SystemExit("--trials must be at least 1")
-    return {"demo": cmd_demo, "run": cmd_run, "serve": cmd_serve}[args.command](args)
+    return {"demo": cmd_demo, "run": cmd_run, "serve": cmd_serve, "view": cmd_view}[args.command](args)
 
 
 if __name__ == "__main__":

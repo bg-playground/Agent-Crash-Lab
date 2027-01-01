@@ -25,6 +25,33 @@ crashlab demo
 
 > **Demo only:** the bundled agent is a scripted click policy, not an AI agent, and uses no model. Its results show how Crash Lab works and say nothing about real agents or models. Two fixed variants alternate so the report shows both recoveries and a failure.
 
+### Explore the results in a local dashboard
+
+```bash
+crashlab demo                 # writes crashlab-demo-output/evidence.json
+crashlab view                 # opens crashlab-demo-output/crashlab-view.html in your browser
+```
+
+`crashlab view` turns evidence files into one self-contained HTML dashboard. It runs only on your computer: no hosting, no login, no network calls and no tracking, so it works offline. With no arguments it opens `crashlab-demo-output/` (or `crashlab-run-output/`). Pass files or folders to look at other runs, and pass several to compare them:
+
+```bash
+crashlab view crashlab-run-output/evidence.json
+crashlab view results/ra1 results/ra1b results/ra2      # side-by-side comparison with changes per condition
+crashlab view results/                                   # every evidence.json under a folder
+crashlab view --no-open                                  # write the HTML without opening a browser
+crashlab view --serve                                    # serve it on http://127.0.0.1:8765 instead of a file
+```
+
+For each run the dashboard shows:
+
+- **Overview:** agent, frozen spec (with its SHA-256 when the file is available), implementation commit, valid trials, observed failure rate with its 95% Wilson confidence interval, infrastructure-invalid attempts, and estimated spend for that run when trial costs were recorded.
+- **Failures by condition:** pass/fail bars with confidence intervals.
+- **What the agent said vs. what the server recorded:** a matrix of agreement and disagreement. "Agent said done, but the server disagreed" (a false success claim) is highlighted as the headline risk.
+- **Trials:** a table you can filter by condition, outcome or claim. Click a row to see the agent's final message next to the server record (final stage, final state, server events).
+- **Compare:** when you pass more than one run, failure rates per condition side by side with the change against the first run.
+
+It reads `crashlab-campaign-evidence-v1` files (from `crashlab demo`, `crashlab run` and real-agent campaigns) and the public M1C sample, `projects/agent-crash-lab-m1/evidence/m1c_characterization.json`.
+
 ### Point it at your own agent
 
 ```bash
