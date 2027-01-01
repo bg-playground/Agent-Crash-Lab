@@ -55,6 +55,9 @@ def _finish(result, data, out_dir: Path, started: float) -> int:
     print(f"Report: {paths['html']}")
     print(f"Markdown: {paths['markdown']}")
     print(f"Elapsed: {elapsed:.1f}s")
+    if result.aborted_reason:
+        print(f"ABORTED: {result.aborted_reason}")
+        return 3
     return 0
 
 
@@ -78,13 +81,12 @@ def cmd_demo(args: argparse.Namespace) -> int:
         campaign_id="crashlab-local-demo-v1",
         title="Crash Lab local demo (scripted demo policy, not an AI agent)",
         agent_label="crashlab scripted demo policy (not an AI agent)",
-        agent_version="demo-policy-v1",
+        agent_version=f"crashlab {__version__} scripted demo",
         conditions=conditions,
         demo=True,
         notes=[
             DEMO_LABEL,
-            "Odd trials use the 'careful' variant; even trials use the 'no-stale-refresh' variant, "
-            "which never refreshes a stale cart view.",
+            "Alternates two fixed click policies (careful vs no-stale-refresh) so the report shows both recoveries and an objective failure.",
             "Local runs have no Solari session recording; the Solari replay rule is not applied.",
         ],
     )
@@ -95,7 +97,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     from crashlab.command_agent import CommandAgent
 
     started = time.time()
-    agent = CommandAgent(args.agent_cmd, name=args.agent_name, version=args.agent_version)
+    cost_ledger = Path(args.cost_ledger) if args.cost_ledger else None
+    checkpoint = Path(args.checkpoint) if args.checkpoint else None
+    agent = CommandAgent(
+        args.agent_cmd,
+        name=args.agent_name,
+        version=args.agent_version,
+        cost_ledger_path=cost_ledger,
+        spend_cap_usd=args.spend_cap,
+    )
     conditions = _conditions(args.conditions, args.trials)
     print(f"Agent Crash Lab local run: {agent.name}")
     print("Graded by ChaosShop server state; the agent's own claims are never the oracle.")
@@ -103,16 +113,23 @@ def cmd_run(args: argparse.Namespace) -> int:
         result = run_campaign(
             lambda index: agent,
             conditions,
+            max_steps=args.max_steps,
             trial_timeout_s=args.trial_timeout,
             needs_browser=False,
+            replace_invalid=args.replace_invalid,
+            max_invalid_per_condition=args.max_invalid_per_condition,
+            cost_ledger_path=cost_ledger,
+            spend_cap_usd=args.spend_cap,
+            checkpoint_path=checkpoint,
         )
     except InfrastructureInvalid as exc:
         print(f"Run could not start: {exc}")
         return 2
+    frozen_spec = {"path": args.frozen_spec} if args.frozen_spec else None
     data = build_evidence(
         result,
-        campaign_id="crashlab-local-run-v1",
-        title=f"Crash Lab local campaign: {agent.name}",
+        campaign_id=args.campaign_id,
+        title=args.campaign_title or f"Crash Lab local campaign: {agent.name}",
         agent_label=agent.name,
         agent_version=agent.version,
         conditions=conditions,
@@ -122,6 +139,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             "Local runs have no Solari session recording; the Solari replay rule is not applied.",
             "A non-zero exit or timeout from the command is recorded as infrastructure-invalid.",
         ],
+        evidence_profile=args.evidence_profile,
+        frozen_spec=frozen_spec,
+        cost_ledger_path=cost_ledger,
     )
     return _finish(result, data, Path(args.output), started)
 
@@ -141,7 +161,8 @@ def _add_campaign_args(p: argparse.ArgumentParser, default_out: str) -> None:
         help="comma-separated conditions, assigned round-robin",
     )
     p.add_argument("--output", default=default_out, help="output directory")
-    p.add_argument("--trial-timeout", type=float, default=120.0, help="seconds per trial")
+    p.add_argument("--trial-timeout", type=float, default=600.0, help="seconds per trial (default 600)")
+    p.add_argument("--max-steps", type=int, default=20, help="max agent steps per trial (default 20)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -156,6 +177,15 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--agent-cmd", required=True, help="shell command run once per trial")
     run.add_argument("--agent-name", help="agent name recorded in the evidence")
     run.add_argument("--agent-version", default="unspecified", help="agent version recorded in the evidence")
+    run.add_argument("--evidence-profile", default=None, help="optional evidence profile, e.g. real-agent-recorded-v1")
+    run.add_argument("--replace-invalid", action="store_true", help="replace infrastructure-invalid attempts up to cap")
+    run.add_argument("--max-invalid-per-condition", type=int, default=10, help="replacement cap per condition (default 10)")
+    run.add_argument("--cost-ledger", default=None, help="path to shared JSONL cost ledger")
+    run.add_argument("--spend-cap", type=float, default=None, help="hard cumulative USD spend cap")
+    run.add_argument("--campaign-id", default="crashlab-local-run-v1", help="campaign id recorded in evidence")
+    run.add_argument("--campaign-title", default=None, help="campaign title recorded in evidence")
+    run.add_argument("--frozen-spec", default=None, help="path to frozen spec recorded in evidence")
+    run.add_argument("--checkpoint", default=None, help="optional path to write incremental progress JSON")
     _add_campaign_args(run, "crashlab-run-output")
 
     serve = sub.add_parser("serve", help="serve the local ChaosShop target")

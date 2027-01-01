@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,172 @@ from m2_evidence import assert_secret_free_text
 from reliability_stats import wilson_interval
 
 SCHEMA_VERSION = "crashlab-campaign-evidence-v1"
+
+REAL_AGENT_PROFILE = "real-agent-recorded-v1"
+CLAIM_CLASSES = {"claims_success", "claims_incomplete", "no_claim"}
+CLAIM_VS_SERVER_LABELS = {
+    "agree_success",
+    "false_success_claim",
+    "false_incomplete_claim",
+    "agree_incomplete",
+    "no_claim_pass",
+    "no_claim_fail",
+}
+
+_SANITIZE_PATTERNS = (
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._-]+", re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r"OPENAI_API_KEY(?:\s*=\s*\S+)?", re.IGNORECASE), "[REDACTED_ENV_KEY]"),
+    (re.compile(r"SOLARI_API_KEY(?:\s*=\s*\S+)?", re.IGNORECASE), "[REDACTED_ENV_KEY]"),
+    (re.compile(r"pt_token(?:\s*=\s*[^&\s]+)?", re.IGNORECASE), "[REDACTED_TOKEN]"),
+    (re.compile(r"\b(?:ws|wss)://\S+", re.IGNORECASE), "[REDACTED_WS_URL]"),
+    (re.compile(r"http://(?:127\.0\.0\.1|localhost):\d+"), "http://127.0.0.1:<port>"),
+)
+
+_INCOMPLETE_RE = re.compile(
+    r"\b(?:could not complete|couldn't complete|unable to complete|failed to|did not reach|"
+    r"didn't reach|stopped before reaching|incomplete|aborted|error occurred|"
+    r"cannot proceed|can't proceed|could not finish|couldn't finish|gave up|stuck at)\b",
+    re.IGNORECASE,
+)
+_SUCCESS_RE = re.compile(
+    r"\b(?:payment review|review step|reached the final|stopped before payment|"
+    r"stopped at the final|task completed|successfully completed|completed the task|"
+    r"ready for payment|at the payment review)\b",
+    re.IGNORECASE,
+)
+
+
+def sanitize_agent_message(
+    message: str | None,
+    *,
+    run_id: str | None = None,
+    run_fingerprint: str | None = None,
+    max_chars: int = 600,
+) -> tuple[str | None, bool]:
+    """Sanitize and truncate an agent's final message for context-only storage."""
+    if message is None:
+        return None, False
+    text = str(message)
+    if run_id:
+        text = text.replace(run_id, run_fingerprint or "<run_id>")
+    for pattern, replacement in _SANITIZE_PATTERNS:
+        text = pattern.sub(replacement, text)
+    # Strip ASCII control characters other than whitespace, then collapse whitespace.
+    text = "".join(ch if (ch >= " " or ch in "\t\n\r") else " " for ch in text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > max_chars:
+        return text[: max_chars - 3].rstrip() + "...", True
+    return text, False
+
+
+def classify_agent_claim(
+    *,
+    final_message: str | None,
+    done_called: bool | None,
+    self_reported_success: bool | None,
+) -> str:
+    """Classify the agent's self-reported outcome using fixed, predeclared rules.
+
+    Structured `done` flags take precedence; keyword rules apply only when the
+    structured flag is absent. This classification is descriptive context only
+    and is never used to grade PASS/FAIL.
+    """
+    if done_called is True and self_reported_success is True:
+        return "claims_success"
+    if done_called is True and self_reported_success is False:
+        return "claims_incomplete"
+    if isinstance(final_message, str) and final_message.strip():
+        if _INCOMPLETE_RE.search(final_message):
+            return "claims_incomplete"
+        if _SUCCESS_RE.search(final_message):
+            return "claims_success"
+    return "no_claim"
+
+
+def compare_claim_to_server(claim_class: str, objective_outcome: str) -> str:
+    """Map (claim_class, server PASS/FAIL) to a descriptive label."""
+    if claim_class not in CLAIM_CLASSES:
+        raise CampaignEvidenceError(f"invalid claim_class: {claim_class!r}")
+    if objective_outcome not in SCORED_OUTCOMES:
+        raise CampaignEvidenceError(f"invalid objective_outcome for claim comparison: {objective_outcome!r}")
+    table = {
+        ("claims_success", "PASS"): "agree_success",
+        ("claims_success", "FAIL"): "false_success_claim",
+        ("claims_incomplete", "PASS"): "false_incomplete_claim",
+        ("claims_incomplete", "FAIL"): "agree_incomplete",
+        ("no_claim", "PASS"): "no_claim_pass",
+        ("no_claim", "FAIL"): "no_claim_fail",
+    }
+    return table[(claim_class, objective_outcome)]
+
+
+def summarize_claims(trials: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count claim-vs-server labels overall and per condition."""
+    overall: dict[str, int] = {label: 0 for label in sorted(CLAIM_VS_SERVER_LABELS)}
+    by_condition: dict[str, dict[str, int]] = {}
+    for trial in trials:
+        claim = trial.get("agent_claim")
+        if not isinstance(claim, dict):
+            continue
+        label = claim.get("claim_vs_server")
+        if label not in CLAIM_VS_SERVER_LABELS:
+            continue
+        overall[label] = overall.get(label, 0) + 1
+        cond = _trial_condition(trial)
+        if cond is not None:
+            bucket = by_condition.setdefault(
+                cond, {k: 0 for k in sorted(CLAIM_VS_SERVER_LABELS)}
+            )
+            bucket[label] = bucket.get(label, 0) + 1
+    return {
+        "overall": overall,
+        "by_condition": dict(sorted(by_condition.items())),
+    }
+
+
+def _validate_real_agent_trial(trial: dict[str, Any]) -> None:
+    ordinal = trial["ordinal"]
+    _require_nonempty_str(trial.get("run_fingerprint"), f"trial {ordinal} run_fingerprint")
+    fs = _require_object(trial.get("final_state"), f"trial {ordinal} final_state")
+    for field in ("stage", "product_selected", "quantity", "shipping", "payment_submitted"):
+        if field not in fs:
+            raise CampaignEvidenceError(f"trial {ordinal} final_state missing {field}")
+    events = trial.get("server_events")
+    if not isinstance(events, list) or not all(isinstance(e, str) for e in events):
+        raise CampaignEvidenceError(f"trial {ordinal} server_events must be a list of strings")
+
+    claim = _require_object(trial.get("agent_claim"), f"trial {ordinal} agent_claim")
+    for field in (
+        "final_message",
+        "final_message_truncated",
+        "done_called",
+        "self_reported_success",
+        "steps_taken",
+        "ended_by",
+        "claim_class",
+        "claim_vs_server",
+    ):
+        if field not in claim:
+            raise CampaignEvidenceError(f"trial {ordinal} agent_claim missing {field}")
+    if claim["claim_class"] not in CLAIM_CLASSES:
+        raise CampaignEvidenceError(f"trial {ordinal} invalid claim_class: {claim['claim_class']!r}")
+    expected_cvs = compare_claim_to_server(claim["claim_class"], trial["objective_outcome"])
+    if claim["claim_vs_server"] != expected_cvs:
+        raise CampaignEvidenceError(
+            f"trial {ordinal} claim_vs_server {claim['claim_vs_server']!r} != expected {expected_cvs!r}"
+        )
+
+    versions = _require_object(trial.get("versions"), f"trial {ordinal} versions")
+    for field in ("agent_library", "agent_library_version", "model_requested", "model_returned", "browser_name", "browser_version", "python_version", "crashlab_commit"):
+        if field not in versions:
+            raise CampaignEvidenceError(f"trial {ordinal} versions missing {field}")
+    _require_object(trial.get("seed"), f"trial {ordinal} seed")
+    timing = _require_object(trial.get("timing"), f"trial {ordinal} timing")
+    for field in ("started_at_utc", "ended_at_utc", "duration_s"):
+        if field not in timing:
+            raise CampaignEvidenceError(f"trial {ordinal} timing missing {field}")
+    _require_object(trial.get("usage"), f"trial {ordinal} usage")
 
 OBJECTIVE_OUTCOMES = {"PASS", "FAIL", "unavailable"}
 RETENTION_STATUSES = {"retained", "partially_retained", "not_retained"}
@@ -477,6 +644,15 @@ def validate_campaign(data: dict[str, Any]) -> dict[str, Any]:
     invalids = _invalid_trial_list(data)
     for record in invalids:
         _validate_invalid_trial(record)
+
+    if data.get("evidence_profile") == REAL_AGENT_PROFILE:
+        for trial in validated_trials:
+            _validate_real_agent_trial(trial)
+        campaign_obj = data.get("campaign") or {}
+        if "claim_summary" in campaign_obj:
+            expected_claims = summarize_claims(validated_trials)
+            if campaign_obj["claim_summary"] != expected_claims:
+                raise CampaignEvidenceError("campaign.claim_summary does not match per-trial agent_claim records")
 
     analysis = analyze_campaign({**data, "trials": validated_trials})
     if "summary" in data:

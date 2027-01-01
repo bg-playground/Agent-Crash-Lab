@@ -26,6 +26,7 @@ FORBIDDEN_PATTERNS = (
     ),
     re.compile(r"SOLARI_API_KEY", re.IGNORECASE),
     re.compile(r"OPENAI_API_KEY", re.IGNORECASE),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
 )
 
 REQUIRED_TRIAL_FIELDS = {
