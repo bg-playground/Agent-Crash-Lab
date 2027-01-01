@@ -8,6 +8,45 @@
 
 Agent Crash Lab is a chaos-engineering and reliability-testing project for autonomous computer-use agents, built on Solari. It creates deterministic adversarial web environments, runs a real autonomous browser agent in recorded Solari Browser sessions, and judges outcomes with server-authoritative state rather than trusting the agent's own final message.
 
+## Try it in 10 minutes (no keys)
+
+Run a short local failure campaign and get a validated evidence bundle plus a short HTML/Markdown report. No Solari account, no model key, no network calls during the run.
+
+```bash
+git clone https://github.com/bg-playground/Agent-Crash-Lab.git
+cd Agent-Crash-Lab
+python3 -m venv .venv && source .venv/bin/activate
+pip install .
+python -m playwright install chromium   # skip if Google Chrome is already installed
+crashlab demo
+```
+
+`crashlab demo` starts the local ChaosShop checkout target on localhost, runs 8 trials across the baseline and the four frozen perturbations (`session_expiry`, `stale_cart_view`, `transient_shipping_failure`, `review_rollback`) in a local headless browser, grades each trial from the server's own state, and writes `crashlab-demo-output/evidence.json` (validated `crashlab-campaign-evidence-v1`), `report.html` and `report.md`.
+
+> **Demo only:** the bundled agent is a scripted click policy, not an AI agent, and uses no model. Its results show how Crash Lab works and say nothing about real agents or models. Two fixed variants alternate so the report shows both recoveries and a failure.
+
+### Point it at your own agent
+
+```bash
+crashlab run --agent-cmd "python examples/crashlab-local/playwright_command_agent.py" --agent-name "my agent" --trials 10
+```
+
+For each trial, Crash Lab runs your command once with these environment variables:
+
+| Variable | Meaning |
+| --- | --- |
+| `CRASHLAB_TASK_URL` | URL to open; already includes this trial's run id and perturbation |
+| `CRASHLAB_TASK` | The task text |
+| `CRASHLAB_RUN_ID` | This trial's run id |
+| `CRASHLAB_CONDITION` | Perturbation name, or empty for the baseline |
+| `CRASHLAB_MAX_STEPS` | Suggested step budget |
+
+Your command drives its own browser, in any framework or language, and exits. Exit code 0 means the trial is graded from server state. A non-zero exit or a timeout (`--trial-timeout`, default 120 s) is recorded as infrastructure-invalid and never counted as an agent failure. The command's output is ignored for grading. Options: `--trials`, `--conditions` (comma-separated, round-robin), `--output`, `--agent-version`. `crashlab serve` runs the local target on its own.
+
+The example command in `examples/crashlab-local/` is also a scripted policy, not an AI agent. Dedicated adapters for Playwright, browser-use, LangGraph and the OpenAI Agents SDK are planned.
+
+Local runs have no Solari session recording, so the Solari replay-availability rule applies only to Solari runs. The frozen Solari experiments and their evidence are unchanged.
+
 ## The result
 
 **Same autonomous agent. Same task. Same deterministic rollback perturbation. Twenty valid runs: 18 recoveries, 2 objective failures.**

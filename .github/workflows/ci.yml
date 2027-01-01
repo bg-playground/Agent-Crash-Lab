@@ -40,3 +40,31 @@ jobs:
         run: python3 -m pip install -r requirements.txt
       - name: Run full unittest suite
         run: python3 -m unittest -v
+
+  quickstart-demo:
+    name: No-key local demo (crashlab demo)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install crashlab
+        run: python3 -m pip install .
+      - name: Install headless Chromium
+        run: python3 -m playwright install --with-deps chromium
+      - name: Run the demo with no keys
+        env:
+          SOLARI_API_KEY: ""
+          OPENAI_API_KEY: ""
+        run: crashlab demo --output crashlab-demo-output
+      - name: Validate the demo evidence bundle
+        run: python3 projects/agent-crash-lab-m1/campaign_evidence.py crashlab-demo-output/evidence.json
+      - name: Run your own command example
+        run: crashlab run --agent-cmd "python3 examples/crashlab-local/playwright_command_agent.py" --agent-name "example playwright command" --trials 5 --output crashlab-run-output
+      - name: Quickstart tests
+        run: python3 -m unittest discover -s tests -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashlab-demo-output
+          path: crashlab-demo-output/
