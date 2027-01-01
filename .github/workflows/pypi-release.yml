@@ -57,9 +57,8 @@ jobs:
   publish:
     name: Publish to PyPI
     needs: build
-    if: >-
-      (github.event_name == 'release' && github.event.action == 'published') ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    # Publish only from a published GitHub Release; a tag push alone builds and checks but never publishes.
+    if: github.event_name == 'release' && github.event.action == 'published'
     runs-on: ubuntu-latest
     environment:
       name: pypi
