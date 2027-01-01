@@ -74,6 +74,74 @@ The example command in `examples/crashlab-local/` is also a scripted policy, not
 
 Local runs have no Solari session recording, so the Solari replay-availability rule applies only to Solari runs. The frozen Solari experiments and their evidence are unchanged.
 
+### Run it in CI
+
+The repository is also a composite GitHub Action. On every pull request it runs a Crash Lab campaign against your agent, grades each trial from the server's own state, compares what the agent claimed with what the server recorded, writes a plain-language job summary, uploads `evidence.json` and the offline `crashlab view` dashboard, and fails the job when a threshold is exceeded.
+
+Copy this into `.github/workflows/crashlab.yml` in your repository:
+
+```yaml
+name: Crash Lab
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  crashlab:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bg-playground/Agent-Crash-Lab@main   # pin to a tag or commit for stability
+        with:
+          agent-command: python my_agent.py
+          agent-name: my agent
+          trials: "20"
+          conditions: baseline,session_expiry,stale_cart_view,transient_shipping_failure,review_rollback
+          max-false-success-claims: "0"   # fail if the agent said done but the server disagreed
+          max-failure-rate: "0.10"        # optional
+          fail-on-invalid: "false"
+        env:
+          # Model keys come from repository secrets and are passed to your agent command only.
+          # Never echo them in your agent script or workflow.
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
+
+To record what your agent claimed, have it write a JSON file with its final message to the path in `CRASHLAB_AGENT_RESULT_PATH` (for example `{"final_message": "...", "done_called": true}`). Without that file, claims are not recorded and the summary says so; the false-success-claim check is then not applied.
+
+To compare against an earlier run, commit a previous `evidence.json` (for example `crashlab-baseline/evidence.json`) and add `baseline: crashlab-baseline/evidence.json`. The summary then shows the change per condition. Add `max-failure-rate-increase: "0.05"` to fail when the overall failure rate rose by more than 5 percentage points.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `agent-command` | empty | Command run once per trial, as with `crashlab run --agent-cmd`. Empty runs the bundled no-key demo policy, which is not an AI agent. |
+| `agent-name` | empty | Agent name recorded in the evidence. |
+| `conditions` | empty | Comma-separated conditions, round-robin. Empty uses the CLI default. |
+| `trials` | `8` | Number of trials. |
+| `frozen-spec` | empty | Frozen spec file to record in the evidence. |
+| `shop` | `classic` | `classic` or `ra2` (adds the harder RA2 perturbations). |
+| `output-dir` | `crashlab-ci-output` | Where results are written. |
+| `max-false-success-claims` | `0` | Fail if false success claims exceed this. Empty disables the check. |
+| `max-failure-rate` | empty | Fail if the observed failure rate is above this fraction (0-1). |
+| `fail-on-invalid` | `false` | Fail if any infrastructure-invalid attempt was recorded. |
+| `baseline` | empty | Previous `evidence.json` (or its folder) for per-condition changes. A missing file is skipped with a note. |
+| `max-failure-rate-increase` | empty | Fail if the failure rate rose by more than this fraction against the baseline. |
+| `python-version` | `3.12` | Python to set up. |
+| `install-browser` | `true` | Install Playwright Chromium and its system dependencies. |
+| `artifact-name` | `crashlab-results` | Uploaded artifact name. Empty disables the upload. |
+
+Outputs: `verdict` (`pass`, `fail` or `error`), `failure-rate`, `wilson-low`, `wilson-high`, `false-success-claims`, `valid-trials`, `failures`, `evidence-path`, `dashboard-path`, `summary-path`.
+
+The threshold and summary logic is the `crashlab gate` command, which also works outside GitHub:
+
+```bash
+crashlab gate crashlab-run-output/evidence.json --max-false-success-claims 0 --max-failure-rate 0.10
+crashlab gate new/evidence.json --baseline old/evidence.json
+```
+
+It exits 0 when every threshold is met, 1 when one is exceeded, and 2 when the evidence or a threshold cannot be read. [`.github/workflows/crashlab-demo-gate.yml`](.github/workflows/crashlab-demo-gate.yml) runs the action against the no-key demo policy on every pull request in this repository.
+
 ## The result
 
 **Same autonomous agent. Same task. Same deterministic rollback perturbation. Twenty valid runs: 18 recoveries, 2 objective failures.**

@@ -1,0 +1,223 @@
+name: Agent Crash Lab
+description: >-
+  Run a Crash Lab failure campaign against your agent in CI, grade every trial from the
+  server's own state, compare what the agent claimed with what the server recorded,
+  write a plain-language job summary, upload the evidence and dashboard, and fail the
+  job when your thresholds are exceeded.
+author: bg-playground
+
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  agent-command:
+    description: >-
+      Shell command that runs your agent once per trial (same contract as
+      `crashlab run --agent-cmd`). Leave empty to run the bundled no-key scripted demo
+      policy (`crashlab demo`), which is not an AI agent.
+    required: false
+    default: ""
+  agent-name:
+    description: Agent name recorded in the evidence (only used with agent-command).
+    required: false
+    default: ""
+  conditions:
+    description: >-
+      Comma-separated conditions, assigned round-robin, e.g.
+      "baseline,session_expiry,stale_cart_view,transient_shipping_failure,review_rollback".
+      Empty uses the CLI default for the chosen shop.
+    required: false
+    default: ""
+  trials:
+    description: Number of trials.
+    required: false
+    default: "8"
+  frozen-spec:
+    description: Path to the frozen spec file to record in the evidence (only used with agent-command).
+    required: false
+    default: ""
+  shop:
+    description: "Local ChaosShop target: classic (frozen) or ra2 (adds the harder RA2 perturbations). Only used with agent-command."
+    required: false
+    default: "classic"
+  output-dir:
+    description: Directory for evidence.json, the reports, the dashboard and the summary.
+    required: false
+    default: "crashlab-ci-output"
+  max-false-success-claims:
+    description: >-
+      Fail the job if the agent said done but the server disagreed more than this many
+      times. Empty disables the check.
+    required: false
+    default: "0"
+  max-failure-rate:
+    description: Fail the job if the observed failure rate is above this fraction (0-1, e.g. 0.10). Empty disables the check.
+    required: false
+    default: ""
+  fail-on-invalid:
+    description: Fail the job if any infrastructure-invalid attempt (agent crash or timeout) was recorded.
+    required: false
+    default: "false"
+  baseline:
+    description: >-
+      Optional path to a previous evidence.json (or its folder). The summary then shows
+      per-condition changes against it. A missing file is reported and skipped.
+    required: false
+    default: ""
+  max-failure-rate-increase:
+    description: Fail the job if the failure rate rose by more than this fraction (0-1) compared with the baseline. Empty disables the check.
+    required: false
+    default: ""
+  python-version:
+    description: Python version to set up.
+    required: false
+    default: "3.12"
+  install-browser:
+    description: Install Playwright's Chromium with its system dependencies. Set to false if Chrome is already installed on the runner.
+    required: false
+    default: "true"
+  artifact-name:
+    description: Name of the uploaded artifact. Empty disables the upload.
+    required: false
+    default: "crashlab-results"
+
+outputs:
+  verdict:
+    description: "pass, fail, or error (evidence or thresholds could not be read)."
+    value: ${{ steps.gate.outputs.verdict }}
+  failure-rate:
+    description: Observed failure rate as a fraction.
+    value: ${{ steps.gate.outputs.failure-rate }}
+  wilson-low:
+    description: Lower bound of the 95% Wilson confidence interval.
+    value: ${{ steps.gate.outputs.wilson-low }}
+  wilson-high:
+    description: Upper bound of the 95% Wilson confidence interval.
+    value: ${{ steps.gate.outputs.wilson-high }}
+  false-success-claims:
+    description: Trials where the agent said done but the server disagreed (empty if claims were not recorded).
+    value: ${{ steps.gate.outputs.false-success-claims }}
+  valid-trials:
+    description: Number of valid (graded) trials.
+    value: ${{ steps.gate.outputs.valid-trials }}
+  failures:
+    description: Number of valid trials the server graded as failures.
+    value: ${{ steps.gate.outputs.failures }}
+  evidence-path:
+    description: Path to evidence.json.
+    value: ${{ steps.paths.outputs.evidence-path }}
+  dashboard-path:
+    description: Path to the offline HTML dashboard (crashlab view).
+    value: ${{ steps.paths.outputs.dashboard-path }}
+  summary-path:
+    description: Path to the Markdown job summary.
+    value: ${{ steps.paths.outputs.summary-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install Agent Crash Lab
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        python -m pip install --quiet "$ACTION_PATH"
+
+    - name: Install headless Chromium
+      if: inputs.install-browser == 'true'
+      shell: bash
+      run: python -m playwright install --with-deps chromium
+
+    - name: Resolve output paths
+      id: paths
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        mkdir -p "$OUTPUT_DIR"
+        {
+          echo "evidence-path=$OUTPUT_DIR/evidence.json"
+          echo "dashboard-path=$OUTPUT_DIR/crashlab-view.html"
+          echo "summary-path=$OUTPUT_DIR/crashlab-summary.md"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Run the campaign
+      id: campaign
+      shell: bash
+      env:
+        AGENT_COMMAND: ${{ inputs.agent-command }}
+        AGENT_NAME: ${{ inputs.agent-name }}
+        CONDITIONS: ${{ inputs.conditions }}
+        TRIALS: ${{ inputs.trials }}
+        FROZEN_SPEC: ${{ inputs.frozen-spec }}
+        SHOP: ${{ inputs.shop }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        set +e
+        args=(--trials "$TRIALS" --output "$OUTPUT_DIR")
+        if [ -n "$CONDITIONS" ]; then args+=(--conditions "$CONDITIONS"); fi
+        if [ -n "$AGENT_COMMAND" ]; then
+          args+=(--agent-cmd "$AGENT_COMMAND" --shop "$SHOP")
+          if [ -n "$AGENT_NAME" ]; then args+=(--agent-name "$AGENT_NAME"); fi
+          if [ -n "$FROZEN_SPEC" ]; then args+=(--frozen-spec "$FROZEN_SPEC"); fi
+          crashlab run "${args[@]}"
+        else
+          echo "No agent-command given: running the bundled no-key demo policy (not an AI agent)."
+          crashlab demo "${args[@]}"
+        fi
+        code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "Campaign exit code: $code"
+        exit 0
+
+    - name: Build the offline dashboard
+      id: view
+      if: always()
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        if [ -f "$OUTPUT_DIR/evidence.json" ]; then
+          crashlab view "$OUTPUT_DIR/evidence.json" --output "$OUTPUT_DIR/crashlab-view.html" --no-open
+        else
+          echo "No evidence.json was written; skipping the dashboard."
+        fi
+
+    - name: Check thresholds and write the job summary
+      id: gate
+      if: always()
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        MAX_FALSE_SUCCESS: ${{ inputs.max-false-success-claims }}
+        MAX_FAILURE_RATE: ${{ inputs.max-failure-rate }}
+        FAIL_ON_INVALID: ${{ inputs.fail-on-invalid }}
+        BASELINE: ${{ inputs.baseline }}
+        MAX_INCREASE: ${{ inputs.max-failure-rate-increase }}
+        CAMPAIGN_EXIT: ${{ steps.campaign.outputs.exit-code }}
+      run: |
+        args=("$OUTPUT_DIR/evidence.json"
+          --max-false-success-claims "$MAX_FALSE_SUCCESS"
+          --max-failure-rate "$MAX_FAILURE_RATE"
+          --fail-on-invalid "$FAIL_ON_INVALID"
+          --github-summary true
+          --summary-file "$OUTPUT_DIR/crashlab-summary.md"
+          --dashboard-name "$OUTPUT_DIR/crashlab-view.html")
+        if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE" --baseline-optional true); fi
+        if [ -n "$MAX_INCREASE" ]; then args+=(--max-failure-rate-increase "$MAX_INCREASE"); fi
+        if [ -n "$CAMPAIGN_EXIT" ]; then args+=(--campaign-exit-code "$CAMPAIGN_EXIT"); fi
+        crashlab gate "${args[@]}"
+
+    - name: Upload evidence and dashboard
+      if: always() && inputs.artifact-name != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.output-dir }}/
+        if-no-files-found: warn

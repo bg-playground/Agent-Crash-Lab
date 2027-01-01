@@ -1,0 +1,36 @@
+# Runs the Agent Crash Lab GitHub Action against the bundled no-key demo policy on every
+# pull request, so the action is proven end to end in this repository's own CI.
+# No secrets are needed. The demo policy is scripted and is not an AI agent.
+name: Crash Lab action (no-key demo gate)
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  demo-gate:
+    name: Demo campaign through the action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Agent Crash Lab
+        id: crashlab
+        uses: ./
+        with:
+          trials: "8"
+          output-dir: crashlab-ci-output
+          max-false-success-claims: "0"
+          max-failure-rate: "0.5"
+          artifact-name: crashlab-demo-gate
+      - name: Show the action outputs
+        run: |
+          echo "verdict=${{ steps.crashlab.outputs.verdict }}"
+          echo "failure-rate=${{ steps.crashlab.outputs.failure-rate }}"
+          echo "valid-trials=${{ steps.crashlab.outputs.valid-trials }}"
+          test "${{ steps.crashlab.outputs.verdict }}" = "pass"
+          test -f "${{ steps.crashlab.outputs.dashboard-path }}"
