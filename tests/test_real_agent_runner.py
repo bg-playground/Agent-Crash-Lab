@@ -107,5 +107,64 @@ class TestCostMeterAndRunner(unittest.TestCase):
         self.assertIsNotNone(res.aborted_reason)
 
 
+    def test_browser_use_adapter_preserves_full_url_and_detects_truncation(self) -> None:
+        import importlib.util
+
+        adapter_path = ROOT / "examples" / "crashlab-local" / "browser_use_openai_agent.py"
+        spec = importlib.util.spec_from_file_location("browser_use_openai_agent", adapter_path)
+        assert spec and spec.loader
+        try:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"optional browser-use dependency not installed: {exc}")
+
+        long_url = (
+            "http://127.0.0.1:41815/start"
+            "?run_id=5aedd022d5b64f009911223344556677&mutations=review_rollback"
+        )
+        kwargs = mod.build_agent_kwargs(
+            long_url,
+            "Purchase the Noise-Canceling Headphones.",
+            llm=object(),
+            browser_session=object(),
+            use_vision=True,
+        )
+        self.assertFalse(kwargs["directly_open_url"])
+        self.assertEqual(
+            kwargs["initial_actions"],
+            [{"navigate": {"url": long_url, "new_tab": False}}],
+        )
+        self.assertGreaterEqual(kwargs["_url_shortening_limit"], 1000)
+
+        # Verify browser-use's URL shortener leaves the ChaosShop URL untouched
+        from browser_use.agent.service import Agent
+
+        dummy = object.__new__(Agent)
+        dummy._url_shortening_limit = kwargs["_url_shortening_limit"]
+        out_text, replaced = Agent._replace_urls_in_text(dummy, kwargs["task"])
+        self.assertEqual(replaced, {})
+        self.assertIn(long_url, out_text)
+        self.assertNotIn("...", out_text)
+
+        # Verify truncation artifact detector
+        self.assertIsNotNone(
+            mod.detect_url_truncation_artifact(
+                'The supplied URL returned "unknown perturbation."', []
+            )
+        )
+        self.assertIsNotNone(
+            mod.detect_url_truncation_artifact(
+                "Could not load page.",
+                ["http://127.0.0.1:41815/start?run_id=abc...1234567"],
+            )
+        )
+        self.assertIsNone(
+            mod.detect_url_truncation_artifact(
+                "Reached payment review with standard shipping. Payment was not submitted.",
+                [long_url],
+            )
+        )
+
 if __name__ == "__main__":
     unittest.main()

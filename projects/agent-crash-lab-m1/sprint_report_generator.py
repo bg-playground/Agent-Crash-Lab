@@ -27,6 +27,7 @@ Exit codes: 0 ok, 2 evidence/label validation failed, 3 missing dependency.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import datetime as _dt
 import hashlib
 import json

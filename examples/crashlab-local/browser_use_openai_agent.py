@@ -61,6 +61,52 @@ from crashlab.cost_meter import (  # noqa: E402
 )
 
 PROVIDER_ERROR_EXIT_CODE = 75
+URL_SHORTENING_LIMIT = 10_000
+
+
+def build_agent_kwargs(
+    task_url: str,
+    task_text: str,
+    *,
+    llm: Any,
+    browser_session: Any,
+    use_vision: bool,
+) -> dict[str, Any]:
+    """Build browser-use Agent kwargs that preserve the full trial URL.
+
+    browser-use 0.13.8 defaults _url_shortening_limit=25, which rewrites
+    long ChaosShop query strings (?run_id=...&mutations=...) into
+    ...<7-char-md5> in LLM messages. Passing the exact URL via
+    initial_actions and raising _url_shortening_limit prevents both
+    unknown perturbation navigation errors and false URL-suffix mismatch
+    complaints.
+    """
+    return {
+        "task": f"Open this exact URL: {task_url}. {task_text}",
+        "llm": llm,
+        "browser_session": browser_session,
+        "use_vision": use_vision,
+        "use_judge": False,
+        "directly_open_url": False,
+        "initial_actions": [{"navigate": {"url": task_url, "new_tab": False}}],
+        "_url_shortening_limit": URL_SHORTENING_LIMIT,
+    }
+
+
+def detect_url_truncation_artifact(
+    final_message: str | None,
+    urls: list[str | None] | None = None,
+) -> str | None:
+    """Return a short reason if the attempt hit a URL-truncation harness artifact."""
+    for u in urls or ():
+        if u and "..." in u:
+            return f"navigated_truncated_url:{u[:120]}"
+    msg = (final_message or "").lower()
+    if "unknown perturbation" in msg:
+        return "chaosshop_unknown_perturbation"
+    if ("ellipsis" in msg or "truncated" in msg) and ("url" in msg or "run id" in msg):
+        return "reported_truncated_url"
+    return None
 
 REASONING_MODEL_PREFIXES = [
     "o1",
@@ -227,20 +273,31 @@ async def _run() -> int:
     invalid_reason: str | None = None
 
     try:
-        full_task = f"Open this exact URL: {task_url}. {task_text}"
         agent = Agent(
-            task=full_task,
-            llm=llm,
-            browser_session=browser,
-            use_vision=use_vision,
-            use_judge=False,
+            **build_agent_kwargs(
+                task_url,
+                task_text,
+                llm=llm,
+                browser_session=browser,
+                use_vision=use_vision,
+            )
         )
         history = await agent.run(max_steps=max_steps)
         final_message = history.final_result()
         done_called = bool(history.is_done())
         self_reported_success = history.is_successful()
         steps_taken = int(history.number_of_steps())
-        if done_called:
+        try:
+            visited_urls = list(history.urls())
+        except Exception:
+            visited_urls = []
+        trunc_reason = detect_url_truncation_artifact(final_message, visited_urls)
+        if trunc_reason is not None:
+            ended_by = "url_truncation_artifact"
+            agent_error_status = "url_truncation_artifact"
+            invalid_reason = f"url_truncation_artifact: {trunc_reason}"
+            exit_code = PROVIDER_ERROR_EXIT_CODE
+        elif done_called:
             ended_by = "done"
         elif steps_taken >= max_steps:
             ended_by = "max_steps"
