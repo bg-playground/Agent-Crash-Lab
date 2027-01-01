@@ -73,12 +73,17 @@
     <img src="sample-report/page-5.png" alt="Sample report page 5: evidence source appendix" loading="lazy">
   </div>
 
-  <h2 id="try-it">Try it</h2>
-  <p>The code, frozen protocols, evidence and offline report generators are open source (MIT). You can regenerate the evidence report behind this sample with no API keys:</p>
+  <h2 id="try-it">Try it in 10 minutes</h2>
+  <p>Run a short local failure campaign and get a validated evidence bundle plus a short report. No Solari account, no model key.</p>
   <pre><code>git clone https://github.com/bg-playground/Agent-Crash-Lab.git
-cd Agent-Crash-Lab/projects/agent-crash-lab-m1
-python3 m2_report.py</code></pre>
-  <p>A no-key <code>crashlab demo</code> command that runs a short local failure campaign is in progress. Until it lands, start from the <a href="https://github.com/bg-playground/Agent-Crash-Lab">repository</a>.</p>
+cd Agent-Crash-Lab
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install .
+python -m playwright install chromium   # skip if Google Chrome is already installed
+crashlab demo</code></pre>
+  <p><code>crashlab demo</code> starts a local checkout target, runs 8 trials across a baseline and four fixed disruptions in a local headless browser, grades each trial from the server's own state, and writes <code>crashlab-demo-output/report.html</code>.</p>
+  <p class="banner">Demo only: the bundled agent is a scripted click policy, not an AI agent. Its results show how Crash Lab works and say nothing about real agents or models.</p>
+  <p>To point Crash Lab at your own agent, use <code>crashlab run --agent-cmd "&lt;your command&gt;"</code>. Your command drives its own browser and Crash Lab grades each trial from server state. See the <a href="https://github.com/bg-playground/Agent-Crash-Lab#try-it-in-10-minutes-no-keys">README</a> for the contract.</p>
 
   <h2>Agent Crash Lab sprint, $2,497</h2>
   <div class="offer">
