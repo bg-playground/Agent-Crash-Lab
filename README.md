@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: bg-playground/Agent-Crash-Lab@main   # pin to a tag or commit for stability
+      - uses: bg-playground/Agent-Crash-Lab@v0.1.0   # pinned release; use a newer tag or a commit SHA as needed
         with:
           agent-command: python my_agent.py
           agent-name: my agent
