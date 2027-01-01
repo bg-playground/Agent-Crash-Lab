@@ -279,7 +279,7 @@ async def _run() -> int:
         except Exception:
             pass
 
-    returned_models = sorted({r.returned_version for r in model_log.records() if r.returned_version})
+    returned_models = sorted({r.returned_version for r in model_log.records if r.returned_version})
     usage = summarize_ledger(ledger_path, run_id=run_id) if ledger_path.is_file() else {}
 
     payload: dict[str, Any] = {
@@ -295,7 +295,7 @@ async def _run() -> int:
             "agent_library_version": bu_version,
             "model_requested": model,
             "model_returned": returned_models,
-            "model_calls": len(model_log.records()),
+            "model_calls": len(model_log.records),
             "browser_name": browser_name,
             "browser_version": browser_ver,
             "playwright_version": pw_version,
