@@ -11,3 +11,6 @@ projects/agent-crash-lab-m1/evidence/generic_campaign_report.html
 projects/agent-crash-lab-m1/evidence/generic_campaign_report.md
 projects/agent-crash-lab-m1/evidence/m1c_sprint_report.pdf
 projects/agent-crash-lab-m1/evidence/generic_sprint_report.pdf
+*.egg-info/
+crashlab-demo-output/
+crashlab-run-output/
