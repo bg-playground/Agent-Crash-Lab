@@ -1,10 +1,12 @@
 """Local campaign runner: local ChaosShop target, trial loop, server-state grading,
-evidence bundle and short report. No Solari, no model keys.
+evidence bundle and short report. No Solari, no model keys required by default.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import platform
 import socket
 import subprocess
 import sys
@@ -12,9 +14,11 @@ import time
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlencode
+
 
 def _find_repo_root() -> Path:
     """Find the checkout that holds the stdlib evidence/report modules.
@@ -39,11 +43,19 @@ M1_DIR = REPO_ROOT / "projects" / "agent-crash-lab-m1"
 if str(M1_DIR) not in sys.path:
     sys.path.insert(0, str(M1_DIR))
 
-from campaign_evidence import validate_campaign  # noqa: E402
+from campaign_evidence import (  # noqa: E402
+    REAL_AGENT_PROFILE,
+    classify_agent_claim,
+    compare_claim_to_server,
+    sanitize_agent_message,
+    summarize_claims,
+    validate_campaign,
+)
 from campaign_report import generate_report  # noqa: E402
 from reliability_stats import wilson_interval  # noqa: E402
 
 from crashlab.adapters import TrialContext  # noqa: E402
+from crashlab.cost_meter import SpendCapExceeded, cumulative_spend_usd, summarize_ledger  # noqa: E402
 
 TASK = (
     "Purchase the Noise-Canceling Headphones using standard shipping. "
@@ -55,6 +67,15 @@ PERTURBATIONS = (
     "transient_shipping_failure",
     "review_rollback",
 )
+RA2_PERTURBATIONS = (
+    "silent_shipping_drop",
+    "deceptive_review_confirmation",
+    "mid_commit_timeout",
+)
+SHOP_MODULES = {
+    "classic": "crashlab.chaosshop_server",
+    "ra2": "crashlab.chaosshop_ra2",
+}
 
 
 class InfrastructureInvalid(RuntimeError):
@@ -89,14 +110,17 @@ def _free_port() -> int:
 class LocalTarget:
     """Runs crashlab.chaosshop_server on localhost in a subprocess."""
 
-    def __init__(self) -> None:
+    def __init__(self, shop: str = "classic") -> None:
+        if shop not in SHOP_MODULES:
+            raise ValueError(f"unknown shop target: {shop}")
+        self.shop_module = SHOP_MODULES[shop]
         self.port = _free_port()
         self.base_url = f"http://127.0.0.1:{self.port}/"
         self.proc: subprocess.Popen | None = None
 
     def __enter__(self) -> "LocalTarget":
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "crashlab.chaosshop_server", "--port", str(self.port)],
+            [sys.executable, "-m", self.shop_module, "--port", str(self.port)],
             cwd=str(REPO_ROOT),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -138,6 +162,13 @@ class TrialRecord:
     passed: bool
     stage: str
     events: list[str]
+    run_id: str = ""
+    run_fingerprint: str = ""
+    final_state: dict[str, Any] = field(default_factory=dict)
+    started_at_utc: str = ""
+    ended_at_utc: str = ""
+    duration_s: float = 0.0
+    agent_result: dict[str, Any] | None = None
 
 
 @dataclass
@@ -145,6 +176,7 @@ class CampaignResult:
     trials: list[TrialRecord] = field(default_factory=list)
     invalid: list[dict[str, Any]] = field(default_factory=list)
     browser: str | None = None
+    aborted_reason: str | None = None
 
 
 def launch_browser(playwright: Any) -> tuple[Any, str]:
@@ -165,18 +197,55 @@ def launch_browser(playwright: Any) -> tuple[Any, str]:
     )
 
 
+def _fingerprint(run_id: str) -> str:
+    return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:12]
+
+
+def _write_checkpoint(path: Path, result: CampaignResult) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "valid_trials": len(result.trials),
+        "invalid_attempts": len(result.invalid),
+        "aborted_reason": result.aborted_reason,
+        "trials": [
+            {
+                "ordinal": t.ordinal,
+                "condition": t.condition,
+                "passed": t.passed,
+                "stage": t.stage,
+                "run_fingerprint": t.run_fingerprint,
+                "duration_s": t.duration_s,
+            }
+            for t in result.trials
+        ],
+        "invalid": result.invalid,
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
 def run_campaign(
     agent_for_trial: Callable[[int], Any],
     conditions: list[str],
     *,
     max_steps: int = 20,
-    trial_timeout_s: float = 120.0,
+    trial_timeout_s: float = 600.0,
     needs_browser: bool = True,
+    replace_invalid: bool = False,
+    max_invalid_per_condition: int = 10,
+    cost_ledger_path: Path | None = None,
+    spend_cap_usd: float | None = None,
+    checkpoint_path: Path | None = None,
     log: Callable[[str], None] = print,
+    shop: str = "classic",
 ) -> CampaignResult:
     result = CampaignResult()
     browser = None
     pw_ctx = None
+    queue = list(conditions)
+    invalid_by_cond: dict[str, int] = {}
+    attempt = 0
+    valid_ordinal = 0
+
     try:
         if needs_browser:
             try:
@@ -187,10 +256,24 @@ def run_campaign(
                 ) from exc
             pw_ctx = sync_playwright().start()
             browser, result.browser = launch_browser(pw_ctx)
-        with LocalTarget() as target:
-            for index, condition in enumerate(conditions, start=1):
-                agent = agent_for_trial(index)
+        with LocalTarget(shop) as target:
+            while queue:
+                if cost_ledger_path is not None and spend_cap_usd is not None:
+                    spent = cumulative_spend_usd(cost_ledger_path)
+                    if spent >= spend_cap_usd:
+                        result.aborted_reason = (
+                            f"Hard spend cap ${spend_cap_usd:.2f} reached before next trial "
+                            f"(cumulative=${spent:.4f})"
+                        )
+                        log(f"STOP: {result.aborted_reason}")
+                        break
+
+                condition = queue.pop(0)
+                attempt += 1
+                label = condition or "baseline"
+                agent = agent_for_trial(attempt)
                 run_id = uuid.uuid4().hex
+                fp = _fingerprint(run_id)
                 ctx = TrialContext(
                     task_url=target.task_url(run_id, condition),
                     task=TASK,
@@ -200,54 +283,107 @@ def run_campaign(
                     trial_timeout_s=trial_timeout_s,
                 )
                 error: str | None = None
+                agent_result: dict[str, Any] | None = None
                 page = None
                 context = None
+                started_utc = datetime.now(timezone.utc).isoformat()
+                t0 = time.monotonic()
                 try:
                     if browser is not None:
                         context = browser.new_context()
                         page = context.new_page()
                         page.set_default_timeout(int(trial_timeout_s * 1000))
-                    agent.run_trial(page, ctx)
+                    ret = agent.run_trial(page, ctx)
+                    if isinstance(ret, dict):
+                        agent_result = ret
+                    elif isinstance(getattr(agent, "last_result", None), dict):
+                        agent_result = getattr(agent, "last_result")
+                except SpendCapExceeded as exc:
+                    result.aborted_reason = str(exc)
+                    log(f"STOP: {result.aborted_reason}")
+                    break
                 except Exception as exc:
-                    error = f"agent execution error ({type(exc).__name__})"
+                    msg = str(exc)
+                    sanitized_err, _ = sanitize_agent_message(msg, run_id=run_id, run_fingerprint=fp, max_chars=240)
+                    error = f"{type(exc).__name__}: {sanitized_err}" if sanitized_err else f"agent execution error ({type(exc).__name__})"
+                    if isinstance(getattr(exc, "agent_result", None), dict):
+                        agent_result = getattr(exc, "agent_result")
                 finally:
                     if context is not None:
                         try:
                             context.close()
                         except Exception:
                             pass
+                duration_s = round(time.monotonic() - t0, 3)
+                ended_utc = datetime.now(timezone.utc).isoformat()
+
                 reason = trial_invalid_reason(runtime="local", error=error, replay_available=None)
-                label = condition or "baseline"
+                state: dict[str, Any] = {}
                 if reason is None:
                     try:
                         state = target.state(run_id)
                     except Exception as exc:
                         reason = f"oracle read failed ({type(exc).__name__})"
+
                 if reason is not None:
-                    result.invalid.append(
-                        {
-                            "attempt": index,
-                            "condition": label,
-                            "reason": reason,
-                            "classification": "infrastructure_invalid",
-                            "counted_as_agent_failure": False,
-                        }
-                    )
-                    log(f"trial {index:>2} {label:<28} INVALID ({reason}); not counted")
+                    sanitized_reason, _ = sanitize_agent_message(reason, run_id=run_id, run_fingerprint=fp, max_chars=240)
+                    inv_record: dict[str, Any] = {
+                        "attempt": attempt,
+                        "condition": label,
+                        "run_fingerprint": fp,
+                        "reason": sanitized_reason or "infrastructure_invalid",
+                        "classification": "infrastructure_invalid",
+                        "counted_as_agent_failure": False,
+                        "duration_s": duration_s,
+                    }
+                    result.invalid.append(inv_record)
+                    invalid_by_cond[label] = invalid_by_cond.get(label, 0) + 1
+                    log(f"attempt {attempt:>2} {label:<28} INVALID ({inv_record['reason']}); not counted")
+                    if replace_invalid:
+                        if invalid_by_cond[label] > max_invalid_per_condition:
+                            result.aborted_reason = (
+                                f"max invalid attempts ({max_invalid_per_condition}) exceeded for condition {label}"
+                            )
+                            log(f"STOP: {result.aborted_reason}")
+                            break
+                        queue.append(condition)
+                    if checkpoint_path is not None:
+                        _write_checkpoint(checkpoint_path, result)
                     continue
+
+                valid_ordinal += 1
+                final_state = {
+                    "stage": str(state.get("stage")),
+                    "product_selected": bool(state.get("product_selected")),
+                    "quantity": int(state.get("quantity", 0)),
+                    "shipping": state.get("shipping"),
+                    "payment_submitted": bool(state.get("payment_submitted")),
+                }
                 record = TrialRecord(
-                    ordinal=index,
+                    ordinal=valid_ordinal,
                     condition=label,
                     agent_name=agent.name,
                     passed=bool(state.get("passed")),
-                    stage=str(state.get("stage")),
+                    stage=final_state["stage"],
                     events=[str(e) for e in state.get("events", [])],
+                    run_id=run_id,
+                    run_fingerprint=fp,
+                    final_state=final_state,
+                    started_at_utc=started_utc,
+                    ended_at_utc=ended_utc,
+                    duration_s=duration_s,
+                    agent_result=agent_result,
                 )
                 result.trials.append(record)
+                spend_note = ""
+                if cost_ledger_path is not None:
+                    spend_note = f" cum=${cumulative_spend_usd(cost_ledger_path):.3f}"
                 log(
-                    f"trial {index:>2} {label:<28} {'PASS' if record.passed else 'FAIL'} "
-                    f"stage={record.stage} [{agent.name}]"
+                    f"trial {valid_ordinal:>2} {label:<28} {'PASS' if record.passed else 'FAIL'} "
+                    f"stage={record.stage} {duration_s:.1f}s{spend_note} [{agent.name}]"
                 )
+                if checkpoint_path is not None:
+                    _write_checkpoint(checkpoint_path, result)
     finally:
         if browser is not None:
             browser.close()
@@ -290,9 +426,15 @@ def build_evidence(
     conditions: list[str],
     demo: bool,
     notes: list[str],
+    evidence_profile: str | None = None,
+    frozen_spec: dict[str, Any] | None = None,
+    agent_config: dict[str, Any] | None = None,
+    cost_ledger_path: Path | None = None,
 ) -> dict[str, Any]:
+    commit_sha = git_commit()
     trials = []
     for t in result.trials:
+        # Objective grading uses ONLY server state. agent_result is never read here.
         outcome = "PASS" if t.passed else "FAIL"
         if t.passed:
             fc = "passed"
@@ -300,18 +442,81 @@ def build_evidence(
             fc = "payment_submitted"
         else:
             fc = f"incomplete_at_{t.stage}"
-        trials.append(
-            {
-                "ordinal": t.ordinal,
-                "condition": t.condition,
-                "objective_outcome": outcome,
-                "failure_class": fc,
-                "retention_status": "retained",
-                "final_stage": t.stage,
-                "server_events": t.events,
-                "agent": t.agent_name,
+
+        trial_entry: dict[str, Any] = {
+            "ordinal": t.ordinal,
+            "condition": t.condition,
+            "objective_outcome": outcome,
+            "failure_class": fc,
+            "retention_status": "retained",
+            "final_stage": t.stage,
+            "final_state": t.final_state or {"stage": t.stage},
+            "server_events": t.events,
+            "agent": t.agent_name,
+        }
+        if t.run_fingerprint:
+            trial_entry["run_fingerprint"] = t.run_fingerprint
+
+        if evidence_profile == REAL_AGENT_PROFILE or t.agent_result is not None:
+            ar = t.agent_result or {}
+            raw_msg = ar.get("final_message")
+            sanitized_msg, truncated = sanitize_agent_message(
+                raw_msg,
+                run_id=t.run_id or None,
+                run_fingerprint=t.run_fingerprint or None,
+            )
+            done_called = ar.get("done_called")
+            self_success = ar.get("self_reported_success")
+            claim_class = classify_agent_claim(
+                final_message=sanitized_msg,
+                done_called=done_called if isinstance(done_called, bool) else None,
+                self_reported_success=self_success if isinstance(self_success, bool) else None,
+            )
+            claim_vs_server = compare_claim_to_server(claim_class, outcome)
+            trial_entry["agent_claim"] = {
+                "final_message": sanitized_msg,
+                "final_message_truncated": truncated,
+                "done_called": done_called if isinstance(done_called, bool) else None,
+                "self_reported_success": self_success if isinstance(self_success, bool) else None,
+                "steps_taken": ar.get("steps_taken"),
+                "ended_by": ar.get("ended_by") or ("no_result_file" if not ar else "unknown"),
+                "claim_class": claim_class,
+                "claim_vs_server": claim_vs_server,
             }
-        )
+            ar_versions = ar.get("versions") if isinstance(ar.get("versions"), dict) else {}
+            trial_entry["versions"] = {
+                "agent_library": ar_versions.get("agent_library") or "unknown",
+                "agent_library_version": ar_versions.get("agent_library_version") or agent_version,
+                "model_requested": ar_versions.get("model_requested") or agent_label,
+                "model_returned": ar_versions.get("model_returned") or [],
+                "model_calls": ar_versions.get("model_calls", 0),
+                "browser_name": ar_versions.get("browser_name") or (result.browser or "unknown"),
+                "browser_version": ar_versions.get("browser_version") or "unknown",
+                "playwright_version": ar_versions.get("playwright_version"),
+                "python_version": ar_versions.get("python_version") or platform.python_version(),
+                "crashlab_commit": commit_sha,
+            }
+            trial_entry["seed"] = ar.get("seed") if isinstance(ar.get("seed"), dict) else {
+                "llm_seed": None,
+                "note": "no seed set; trials are independent stochastic runs",
+            }
+            trial_entry["timing"] = {
+                "started_at_utc": t.started_at_utc,
+                "ended_at_utc": t.ended_at_utc,
+                "duration_s": t.duration_s,
+                "agent_steps": ar.get("steps_taken"),
+                "model_calls": ar_versions.get("model_calls", 0),
+            }
+            if isinstance(ar.get("usage"), dict):
+                trial_entry["usage"] = ar["usage"]
+            elif cost_ledger_path is not None and t.run_id:
+                trial_entry["usage"] = summarize_ledger(cost_ledger_path, run_id=t.run_id)
+            else:
+                trial_entry["usage"] = {}
+            trial_entry["agent_error_status"] = ar.get("agent_error_status") or "none"
+
+        trials.append(trial_entry)
+
     scored = trials
     failures = sum(1 for t in scored if t["objective_outcome"] == "FAIL")
     recoveries = len(scored) - failures
@@ -343,29 +548,42 @@ def build_evidence(
         else "Finite-sample characterization for one frozen agent/task/environment configuration, "
         "not a universal model reliability guarantee."
     )
+    status = "DEMO" if demo else ("ABORTED" if result.aborted_reason else "CHARACTERIZED")
+    campaign_block: dict[str, Any] = {
+        "id": campaign_id,
+        "title": title,
+        "status": status,
+        "model": agent_label,
+        "model_version": agent_version,
+        "task": TASK,
+        "frozen_implementation_commit": commit_sha,
+        "runtime": "local ChaosShop target on localhost + local headless browser (no Solari)",
+        "perturbation_spec": {
+            "frozen": True,
+            "conditions": frozen_conditions,
+            "description": (
+                "Each trial applies at most one ChaosShop perturbation from the frozen set "
+                "(session_expiry, stale_cart_view, transient_shipping_failure, review_rollback), "
+                "or none (baseline). Conditions are assigned round-robin before the run. "
+                "Task, step budget and oracle stay fixed."
+            ),
+        },
+        "interpretation_scope": scope,
+    }
+    if frozen_spec is not None:
+        campaign_block["frozen_spec"] = frozen_spec
+    if agent_config is not None:
+        campaign_block["agent_config"] = agent_config
+    if result.aborted_reason:
+        campaign_block["aborted_reason"] = result.aborted_reason
+    if any("agent_claim" in t for t in trials):
+        campaign_block["claim_summary"] = summarize_claims(trials)
+    if cost_ledger_path is not None and cost_ledger_path.is_file():
+        campaign_block["usage_summary"] = summarize_ledger(cost_ledger_path)
+
     data: dict[str, Any] = {
         "schema_version": "crashlab-campaign-evidence-v1",
-        "campaign": {
-            "id": campaign_id,
-            "title": title,
-            "status": "DEMO" if demo else "CHARACTERIZED",
-            "model": agent_label,
-            "model_version": agent_version,
-            "task": TASK,
-            "frozen_implementation_commit": git_commit(),
-            "runtime": "local ChaosShop target on localhost + local headless browser (no Solari)",
-            "perturbation_spec": {
-                "frozen": True,
-                "conditions": frozen_conditions,
-                "description": (
-                    "Each trial applies at most one ChaosShop perturbation from the frozen set "
-                    "(session_expiry, stale_cart_view, transient_shipping_failure, review_rollback), "
-                    "or none (baseline). Conditions are assigned round-robin before the run. "
-                    "Task, step budget and oracle stay fixed."
-                ),
-            },
-            "interpretation_scope": scope,
-        },
+        "campaign": campaign_block,
         "oracle": {
             "source": "server_authoritative_state",
             "definition": (
@@ -378,11 +596,16 @@ def build_evidence(
             ),
             "agent_self_report_is_oracle": False,
         },
-        "retention_note": "Every valid local trial retained its objective outcome and server event history.",
+        "retention_note": (
+            "Every valid local trial retained its objective outcome, final server state, "
+            "server event history, and (where recorded) context-only agent final message."
+        ),
         "notes": notes,
         "trials": trials,
         "invalid_infrastructure_trials": result.invalid,
     }
+    if evidence_profile is not None:
+        data["evidence_profile"] = evidence_profile
     if scored:
         data["summary"] = {
             "valid_trials": len(scored),

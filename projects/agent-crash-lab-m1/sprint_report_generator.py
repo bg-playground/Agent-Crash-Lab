@@ -27,6 +27,7 @@ Exit codes: 0 ok, 2 evidence/label validation failed, 3 missing dependency.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import datetime as _dt
 import hashlib
 import json
@@ -170,8 +171,19 @@ def _normalize_trials(trials, n_valid, invalid_declared, default_condition=None)
             "outcome": t.get("objective_outcome", "unavailable"),
             "failure_class": t.get("failure_class"),
             "retention": t.get("retention_status"),
-            "final_state": t.get("final_state"),
-            "events": t.get("events") if isinstance(t.get("events"), list) else None,
+            "final_state": (
+                t.get("final_state")
+                if isinstance(t.get("final_state"), dict)
+                else ({"stage": t["final_stage"]} if t.get("final_stage") else None)
+            ),
+            "events": (
+                t.get("events")
+                if isinstance(t.get("events"), list)
+                else (t.get("server_events") if isinstance(t.get("server_events"), list) else None)
+            ),
+            "agent_claim": t.get("agent_claim") if isinstance(t.get("agent_claim"), dict) else None,
+            "versions": t.get("versions") if isinstance(t.get("versions"), dict) else None,
+            "usage": t.get("usage") if isinstance(t.get("usage"), dict) else None,
             "invalid_reason": t.get("invalid_reason") or t.get("reason"),
         }
         if is_invalid:
@@ -1335,21 +1347,48 @@ def build_pdf(ev, label, title, out_path, report_date, evidence_name, evidence_s
             P(f"{ev['unknown_outcome']} valid {'trial has' if ev['unknown_outcome'] == 1 else 'trials have'} no "
               "retained outcome. Which of them failed is **unknown** and is deliberately not shown; "
               "nothing is reconstructed.")
-        trows = [["Trial", "Condition", "Retention status", "Per-trial outcome"]]
-        for t in ev["trials"]:
-            ret = t["retention"].replace("_", " ")
-            if t["retention"] == "not_retained" or t["outcome"] == "unavailable":
-                out = "unavailable (not retained)" if t["retention"] == "not_retained" else "unavailable"
-            else:
-                out = t["outcome"]
+        has_claims = any(isinstance(t.get("agent_claim"), dict) for t in ev["trials"])
+        if has_claims:
+            claim_counts = Counter(
+                t["agent_claim"].get("claim_vs_server", "unknown")
+                for t in ev["trials"] if isinstance(t.get("agent_claim"), dict)
+            )
+            H2("Agent claim vs. server record (context only)")
+            P("The agent's final message is recorded as context only and is never used for PASS/FAIL grading.")
+            T([["Claim vs. server label", "Count"]] + [[k, v] for k, v in sorted(claim_counts.items())],
+              (120, 50), size=8)
+            trows = [["#", "Condition", "Agent's final message (context only)", "Server record", "Claim vs. server"]]
+            for t in ev["trials"]:
+                cl = t.get("agent_claim") or {}
+                msg = cl.get("final_message") or "(none)"
+                if len(msg) > 140:
+                    msg = msg[:137] + "..."
+                srv = t["outcome"]
                 if t["outcome"] == "FAIL" and t.get("failure_class") not in (None, "unavailable"):
-                    out += f" ({t['failure_class']})"
-                if t["retention"] == "partially_retained" and isinstance(t.get("final_state"), dict):
-                    fs = t["final_state"]
-                    out += " " + dash + " " + ", ".join(f"{k} {json.dumps(v)}" for k, v in fs.items()
-                                                         if isinstance(v, (str, int, float, bool)))
-            trows.append([t["ordinal"], t["condition"] or "", ret, out])
-        T(trows, (16, 40, 38, 76), size=8)
+                    srv += f" ({t['failure_class']})"
+                fs = t.get("final_state") if isinstance(t.get("final_state"), dict) else {}
+                if fs.get("stage"):
+                    srv += f"; stage={fs['stage']}"
+                if t.get("events"):
+                    srv += f"; {len(t['events'])} events"
+                trows.append([t["ordinal"], t["condition"] or "", msg, srv, cl.get("claim_vs_server") or ""])
+            T(trows, (10, 28, 60, 44, 28), size=7)
+        else:
+            trows = [["Trial", "Condition", "Retention status", "Per-trial outcome"]]
+            for t in ev["trials"]:
+                ret = t["retention"].replace("_", " ")
+                if t["retention"] == "not_retained" or t["outcome"] == "unavailable":
+                    out = "unavailable (not retained)" if t["retention"] == "not_retained" else "unavailable"
+                else:
+                    out = t["outcome"]
+                    if t["outcome"] == "FAIL" and t.get("failure_class") not in (None, "unavailable"):
+                        out += f" ({t['failure_class']})"
+                    if t["retention"] == "partially_retained" and isinstance(t.get("final_state"), dict):
+                        fs = t["final_state"]
+                        out += " " + dash + " " + ", ".join(f"{k} {json.dumps(v)}" for k, v in fs.items()
+                                                             if isinstance(v, (str, int, float, bool)))
+                trows.append([t["ordinal"], t["condition"] or "", ret, out])
+            T(trows, (16, 40, 38, 76), size=8)
     if ev["invalid_trials"]:
         H2("Invalid infrastructure trials (not counted as agent failures)")
         irows = [["Record", "Condition", "Reason"]]

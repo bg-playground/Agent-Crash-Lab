@@ -7,7 +7,7 @@ import html
 from pathlib import Path
 from typing import Any
 
-from campaign_evidence import validate_campaign_file
+from campaign_evidence import summarize_claims, validate_campaign_file
 from m2_evidence import assert_secret_free_text
 
 HERE = Path(__file__).resolve().parent
@@ -34,6 +34,26 @@ def display(value: Any) -> str:
     if isinstance(value, dict):
         return ", ".join(f"{key}={val}" for key, val in value.items())
     return str(value)
+
+
+
+def _server_record_text(trial: dict[str, Any]) -> str:
+    outcome = display(trial.get("objective_outcome"))
+    fs = trial.get("final_state") if isinstance(trial.get("final_state"), dict) else {}
+    stage = fs.get("stage") or trial.get("final_stage")
+    parts = [outcome]
+    if trial.get("objective_outcome") == "FAIL" and trial.get("failure_class") not in (None, "unavailable"):
+        parts[0] = f"{outcome} ({trial['failure_class']})"
+    if stage:
+        parts.append(f"stage={stage}")
+    if "shipping" in fs:
+        parts.append(f"shipping={fs['shipping'] or 'none'}")
+    if fs.get("payment_submitted") is True:
+        parts.append("payment_submitted=True")
+    events = trial.get("server_events") if isinstance(trial.get("server_events"), list) else trial.get("events")
+    if isinstance(events, list) and events:
+        parts.append("events: " + " → ".join(str(e) for e in events))
+    return "; ".join(parts)
 
 
 def _headline_counts(analysis: dict[str, Any], summary: dict[str, Any] | None) -> dict[str, Any]:
@@ -117,6 +137,25 @@ def render_markdown(data: dict[str, Any], analysis: dict[str, Any]) -> str:
         lines.append("- Failure classes:")
         for name, count in sorted(headline["failure_classes"].items()):
             lines.append(f"  - `{name}`: {count}")
+    has_claims = any(isinstance(t.get("agent_claim"), dict) for t in data["trials"])
+    if has_claims:
+        cs = summarize_claims(data["trials"])
+        lines.append("")
+        lines.append("## Claim vs. server record (context only — never the oracle)")
+        for label, count in sorted(cs["overall"].items()):
+            lines.append(f"- `{label}`: {count}")
+        lines.append("")
+        lines.append("| Trial | Condition | Agent's final message (context only) | Server record | Claim vs. server |")
+        lines.append("| --- | --- | --- | --- | --- |")
+        for t in data["trials"]:
+            cl = t.get("agent_claim") if isinstance(t.get("agent_claim"), dict) else {}
+            msg = (cl.get("final_message") or "(none)").replace("|", "\\|").replace("\n", " ")
+            if len(msg) > 160:
+                msg = msg[:157] + "..."
+            srv = _server_record_text(t).replace("|", "\\|")
+            cvs = cl.get("claim_vs_server") or "n/a"
+            cond = t.get("condition") or t.get("perturbation") or "unspecified"
+            lines.append(f"| {t['ordinal']} | `{cond}` | {msg} | {srv} | `{cvs}` |")
     lines.extend(
         [
             "",
@@ -142,6 +181,24 @@ def render_report(data: dict[str, Any], analysis: dict[str, Any]) -> str:
     headline = _headline_counts(analysis, summary)
     title = campaign.get("title") or campaign.get("id") or "Generic campaign evidence"
 
+    has_claims = any(isinstance(t.get("agent_claim"), dict) for t in trials)
+    claim_summary_html = ""
+    if has_claims:
+        cs = summarize_claims(trials)
+        cs_rows = "".join(
+            f"<tr><td><code>{esc(lbl)}</code></td><td>{cnt}</td></tr>"
+            for lbl, cnt in sorted(cs["overall"].items())
+        )
+        claim_summary_html = (
+            "<section>\n"
+            "<h2>Agent claim vs. server record (context only)</h2>\n"
+            "<p>The agent's final message is recorded for context only and is never used to grade PASS/FAIL.</p>\n"
+            '<div class="table-wrap"><table>'
+            "<thead><tr><th>Label</th><th>Count</th></tr></thead>"
+            f"<tbody>{cs_rows}</tbody></table></div>\n"
+            "</section>\n"
+        )
+
     trial_cells = []
     trial_rows = []
     for trial in trials:
@@ -152,15 +209,29 @@ def render_report(data: dict[str, Any], analysis: dict[str, Any]) -> str:
             f'<div class="trial {css_class}" title="Trial {trial["ordinal"]}: {esc(display(outcome))}">'
             f'{trial["ordinal"]}</div>'
         )
-        trial_rows.append(
-            "<tr>"
-            f'<td>{trial["ordinal"]}</td>'
-            f'<td>{esc(condition)}</td>'
-            f'<td>{esc(display(outcome))}</td>'
-            f'<td>{esc(display(trial.get("failure_class")))}</td>'
-            f'<td>{esc(trial["retention_status"])}</td>'
-            "</tr>"
-        )
+        if has_claims:
+            cl = trial.get("agent_claim") if isinstance(trial.get("agent_claim"), dict) else {}
+            msg = cl.get("final_message") or "(no final message recorded)"
+            cvs = cl.get("claim_vs_server") or "n/a"
+            trial_rows.append(
+                "<tr>"
+                f'<td>{trial["ordinal"]}</td>'
+                f'<td><code>{esc(condition)}</code></td>'
+                f'<td>{esc(msg)}</td>'
+                f'<td>{esc(_server_record_text(trial))}</td>'
+                f'<td><code>{esc(cvs)}</code></td>'
+                "</tr>"
+            )
+        else:
+            trial_rows.append(
+                "<tr>"
+                f'<td>{trial["ordinal"]}</td>'
+                f'<td>{esc(condition)}</td>'
+                f'<td>{esc(display(outcome))}</td>'
+                f'<td>{esc(display(trial.get("failure_class")))}</td>'
+                f'<td>{esc(trial["retention_status"])}</td>'
+                "</tr>"
+            )
 
     invalid_rows = []
     for index, record in enumerate(invalids, start=1):
@@ -329,6 +400,7 @@ footer {{ margin-top: 50px; opacity: .72; }}
 </table></div>
 </section>
 
+{claim_summary_html}
 <section>
 <h2>Per-condition breakdown</h2>
 <div class="table-wrap"><table>
@@ -340,7 +412,7 @@ footer {{ margin-top: 50px; opacity: .72; }}
 <section>
 <h2>Per-trial sanitized evidence</h2>
 <div class="table-wrap"><table>
-<thead><tr><th>Trial</th><th>Condition</th><th>Outcome</th><th>Failure class</th><th>Retention</th></tr></thead>
+<thead><tr>{"<th>Trial</th><th>Condition</th><th>Agent's final message (context only)</th><th>Server record</th><th>Claim vs. server</th>" if has_claims else "<th>Trial</th><th>Condition</th><th>Outcome</th><th>Failure class</th><th>Retention</th>"}</tr></thead>
 <tbody>{''.join(trial_rows)}</tbody>
 </table></div>
 </section>
