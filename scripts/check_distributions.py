@@ -2,6 +2,7 @@
 from email.parser import BytesParser
 from pathlib import Path
 import sys
+import tomllib
 import tarfile
 import zipfile
 
@@ -32,7 +33,7 @@ with zipfile.ZipFile(wheels[0]) as z:
     header, _, description = raw.partition("\n\n")
     meta = BytesParser().parsebytes(header.encode("utf-8"))
     assert meta["Name"] == "agent-crash-lab"
-    assert meta["Version"] == "0.1.0"
+    assert meta["Version"] == tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
     assert meta["Requires-Python"] == ">=3.11"
     assert meta["License-Expression"] == "MIT"
     assert meta["Description-Content-Type"] == "text/markdown"
