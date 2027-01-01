@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -313,14 +314,23 @@ class SprintReportPdfTests(unittest.TestCase):
         finally:
             temp_dir.cleanup()
 
+    @staticmethod
+    def _links(pdf: Path) -> str:
+        import zlib
+
+        data = pdf.read_bytes()
+        uris = set(re.findall(rb"/URI\s*\((.*?)\)", data))
+        for m in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.S):
+            try:
+                uris.update(re.findall(rb"/URI\s*\((.*?)\)", zlib.decompress(m.group(1))))
+            except zlib.error:
+                continue
+        return " ".join(u.decode("latin-1") for u in sorted(uris))
+
     def test_m1c_sample_links_sources_at_commits_that_contain_them(self) -> None:
         output, payload, temp_dir = self._build(M1C_EVIDENCE)
         try:
-            html = subprocess.run(["pdftohtml", "-q", "-stdout", "-i", "-s", str(output)],
-                                  capture_output=True, text=True, check=False)
-            if html.returncode != 0 and not html.stdout:
-                raise unittest.SkipTest("pdftohtml (poppler-utils) not available")
-            links = html.stdout
+            links = self._links(output)
             self.assertIn("blob/d45a0b66bdf5e6441408513987a655e19978c26b/projects/agent-crash-lab-m1/"
                           "M1C_FROZEN_SPEC.md", links)
             self.assertIn("blob/4623efffe5c53363d05ea7535d016085bf969af1/projects/agent-crash-lab-m1/"
