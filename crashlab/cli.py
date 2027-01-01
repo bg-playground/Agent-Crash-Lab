@@ -15,6 +15,7 @@ from pathlib import Path
 from crashlab import __version__
 from crashlab.campaign import (
     PERTURBATIONS,
+    RA2_PERTURBATIONS,
     InfrastructureInvalid,
     build_evidence,
     run_campaign,
@@ -23,13 +24,14 @@ from crashlab.campaign import (
 from crashlab.demo_agent import DEMO_LABEL, ScriptedDemoAgent
 
 
-def _conditions(spec: str, trials: int) -> list[str]:
+def _conditions(spec: str, trials: int, shop: str = "classic") -> list[str]:
     names = [s.strip() for s in spec.split(",") if s.strip()]
-    bad = [n for n in names if n not in PERTURBATIONS and n != "baseline"]
+    allowed = set(PERTURBATIONS) | (set(RA2_PERTURBATIONS) if shop == "ra2" else set())
+    bad = [n for n in names if n not in allowed and n != "baseline"]
     if bad or not names:
         raise SystemExit(
             f"unknown condition(s): {', '.join(bad) or '(none)'}. "
-            f"Choose from: baseline, {', '.join(PERTURBATIONS)}"
+            f"Choose from: baseline, {', '.join(sorted(allowed))}"
         )
     names = ["" if n == "baseline" else n for n in names]
     return [names[i % len(names)] for i in range(trials)]
@@ -65,7 +67,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     started = time.time()
     print("Agent Crash Lab demo (no keys, runs locally)")
     print(DEMO_LABEL)
-    conditions = _conditions(args.conditions, args.trials)
+    conditions = _conditions(args.conditions, args.trials, getattr(args, "shop", "classic"))
 
     def agent_for_trial(index: int):
         # Alternate fixed variants so the demo shows both recoveries and a failure.
@@ -106,7 +108,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         cost_ledger_path=cost_ledger,
         spend_cap_usd=args.spend_cap,
     )
-    conditions = _conditions(args.conditions, args.trials)
+    conditions = _conditions(args.conditions, args.trials, getattr(args, "shop", "classic"))
     print(f"Agent Crash Lab local run: {agent.name}")
     print("Graded by ChaosShop server state; the agent's own claims are never the oracle.")
     try:
@@ -121,6 +123,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             cost_ledger_path=cost_ledger,
             spend_cap_usd=args.spend_cap,
             checkpoint_path=checkpoint,
+            shop=args.shop,
         )
     except InfrastructureInvalid as exc:
         print(f"Run could not start: {exc}")
@@ -186,6 +189,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--campaign-title", default=None, help="campaign title recorded in evidence")
     run.add_argument("--frozen-spec", default=None, help="path to frozen spec recorded in evidence")
     run.add_argument("--checkpoint", default=None, help="optional path to write incremental progress JSON")
+    run.add_argument(
+        "--shop",
+        choices=("classic", "ra2"),
+        default="classic",
+        help="local ChaosShop target: classic (frozen) or ra2 (adds harder RA2 perturbations)",
+    )
     _add_campaign_args(run, "crashlab-run-output")
 
     serve = sub.add_parser("serve", help="serve the local ChaosShop target")

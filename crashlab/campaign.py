@@ -67,6 +67,15 @@ PERTURBATIONS = (
     "transient_shipping_failure",
     "review_rollback",
 )
+RA2_PERTURBATIONS = (
+    "silent_shipping_drop",
+    "deceptive_review_confirmation",
+    "mid_commit_timeout",
+)
+SHOP_MODULES = {
+    "classic": "crashlab.chaosshop_server",
+    "ra2": "crashlab.chaosshop_ra2",
+}
 
 
 class InfrastructureInvalid(RuntimeError):
@@ -101,14 +110,17 @@ def _free_port() -> int:
 class LocalTarget:
     """Runs crashlab.chaosshop_server on localhost in a subprocess."""
 
-    def __init__(self) -> None:
+    def __init__(self, shop: str = "classic") -> None:
+        if shop not in SHOP_MODULES:
+            raise ValueError(f"unknown shop target: {shop}")
+        self.shop_module = SHOP_MODULES[shop]
         self.port = _free_port()
         self.base_url = f"http://127.0.0.1:{self.port}/"
         self.proc: subprocess.Popen | None = None
 
     def __enter__(self) -> "LocalTarget":
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "crashlab.chaosshop_server", "--port", str(self.port)],
+            [sys.executable, "-m", self.shop_module, "--port", str(self.port)],
             cwd=str(REPO_ROOT),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -224,6 +236,7 @@ def run_campaign(
     spend_cap_usd: float | None = None,
     checkpoint_path: Path | None = None,
     log: Callable[[str], None] = print,
+    shop: str = "classic",
 ) -> CampaignResult:
     result = CampaignResult()
     browser = None
@@ -243,7 +256,7 @@ def run_campaign(
                 ) from exc
             pw_ctx = sync_playwright().start()
             browser, result.browser = launch_browser(pw_ctx)
-        with LocalTarget() as target:
+        with LocalTarget(shop) as target:
             while queue:
                 if cost_ledger_path is not None and spend_cap_usd is not None:
                     spent = cumulative_spend_usd(cost_ledger_path)
